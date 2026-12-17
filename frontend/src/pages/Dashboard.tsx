@@ -623,7 +623,7 @@ export default function Dashboard() {
           layout={layoutItems}
           onLayoutChange={handleLayoutChange}
           editMode={editLayoutMode}
-          renderCard={(item, { compact }) => {
+          renderCard={(item, { compact, narrow }) => {
             const cardMap: Record<CardId, React.ReactNode> = {
               zones: (
                 <BentoZonesCard
@@ -649,6 +649,7 @@ export default function Dashboard() {
                   data={weeklyTrendData}
                   totalUsage={weeklyTotal > 0 ? weeklyTotal : monthUsage}
                   compact={compact}
+                  narrow={narrow}
                 />
               ),
               quota: (

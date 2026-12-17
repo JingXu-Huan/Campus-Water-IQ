@@ -85,7 +85,7 @@ export function BentoZonesCard({
 
   if (compact) {
     return (
-      <div className="bento-card h-full p-4 flex flex-col justify-between">
+      <div className="bento-card h-full overflow-hidden p-4 flex flex-col justify-between">
         <div className="flex items-center justify-between gap-2">
           <div className="text-sm font-semibold text-[#111827] truncate">校园分区监测</div>
           <span
@@ -127,7 +127,7 @@ export function BentoZonesCard({
   }
 
   return (
-    <div className="bento-card h-full p-5 flex flex-col justify-between">
+    <div className="bento-card h-full overflow-hidden p-5 flex flex-col justify-between">
       <div className="flex-1 flex flex-col min-h-0">
         <div className="flex items-center justify-between gap-2">
           <div className="text-sm font-semibold text-[#111827]">校园分区监测</div>
@@ -154,7 +154,7 @@ export function BentoZonesCard({
         </div>
 
         {/* 垂直茎秆图：仅最高负荷区使用主题蓝，其余灰阶收拢 */}
-        <div className="mt-4 flex-1 min-h-[140px] px-1 flex items-end justify-between gap-2 relative">
+        <div className="mt-4 flex-1 min-h-[112px] px-1 flex items-end justify-between gap-2 relative">
           <div className="absolute inset-x-0 bottom-6 border-b border-dashed border-[#E2E8F0] pointer-events-none" />
           <div className="absolute inset-x-0 bottom-20 border-b border-dashed border-[#F1F5F9] pointer-events-none" />
 
@@ -237,7 +237,7 @@ export function BentoBreakdownCard({
 
   if (compact) {
     return (
-      <div className="bento-card h-full p-4 flex flex-col justify-between">
+      <div className="bento-card h-full overflow-hidden p-4 flex flex-col justify-between">
         <div className="flex items-center justify-between gap-2">
           <div className="text-sm font-semibold text-[#111827] truncate">用水结构构成</div>
           <ElasticSegmented
@@ -367,11 +367,13 @@ export function BentoTrendCapsuleCard({
   data,
   totalUsage,
   compact = false,
+  narrow = false,
 }: {
   campusName: string
   data: TrendPoint[]
   totalUsage: number
   compact?: boolean
+  narrow?: boolean
 }) {
   const [range, setRange] = useState<'7d' | '5d'>('7d')
   const [activeIdx, setActiveIdx] = useState<number>(2)
@@ -387,7 +389,7 @@ export function BentoTrendCapsuleCard({
 
   if (compact) {
     return (
-      <div className="bento-card h-full p-4 flex flex-col justify-between">
+      <div className="bento-card h-full overflow-hidden p-4 flex flex-col justify-between">
         <div className="flex items-center justify-between gap-2">
           <div className="text-sm font-semibold text-[#111827] truncate">
             {campusName} · 用水趋势
@@ -440,17 +442,17 @@ export function BentoTrendCapsuleCard({
   }
 
   return (
-    <div className="bento-card h-full p-6 flex flex-col justify-between">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="text-base font-semibold text-[#111827]">
-          {campusName} · 用水趋势与基荷对照
+    <div className={`bento-card h-full overflow-hidden ${narrow ? 'p-4' : 'p-6'} flex flex-col justify-between`}>
+      <div className="flex items-center justify-between gap-2">
+        <div className={`${narrow ? 'text-sm' : 'text-base'} font-semibold text-[#111827] truncate`}>
+          {narrow ? `${campusName.replace('校区', '')} · 用水趋势` : `${campusName} · 用水趋势与基荷对照`}
         </div>
 
         <ElasticSegmented
           size="sm"
           value={range}
           onChange={setRange}
-          optionClassName="font-num px-3 py-1 text-xs"
+          optionClassName={`font-num ${narrow ? 'px-2 py-0.5 text-[11px]' : 'px-3 py-1 text-xs'}`}
           options={[
             { value: '7d', label: '7日' },
             { value: '5d', label: '5日' },
@@ -459,36 +461,50 @@ export function BentoTrendCapsuleCard({
       </div>
 
       {/* 主数值 + 浅蓝聚焦提示条 + 简洁图例 */}
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="font-num text-[32px] font-semibold text-[#111827] leading-none">
+      {narrow ? (
+        <div className="mt-2.5 flex items-center justify-between gap-2">
+          <div className="font-num text-[24px] font-semibold text-[#111827] leading-none flex-shrink-0">
             {formatMetric(totalUsage)}
-            <span className="text-xs font-medium text-[#64748B] ml-1.5">m³</span>
+            <span className="text-[11px] font-medium text-[#64748B] ml-1">m³</span>
           </div>
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#EEF4FD] border border-[#D4E4FA] text-[#2568D4] text-xs font-semibold">
-            <span className="font-num">
-              {activePoint.day} · 实测 {activePoint.current.toFixed(1)} m³
-            </span>
-            <span className="text-[#64748B] font-normal font-num">
-              (均值 {activePoint.baseline.toFixed(1)})
+          <div className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#EEF4FD] border border-[#D4E4FA] text-[#2568D4] text-[11px] font-semibold truncate">
+            <span className="font-num truncate">
+              {activePoint.day} · {activePoint.current.toFixed(1)}
             </span>
           </div>
         </div>
+      ) : (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="font-num text-[32px] font-semibold text-[#111827] leading-none">
+              {formatMetric(totalUsage)}
+              <span className="text-xs font-medium text-[#64748B] ml-1.5">m³</span>
+            </div>
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#EEF4FD] border border-[#D4E4FA] text-[#2568D4] text-xs font-semibold">
+              <span className="font-num">
+                {activePoint.day} · 实测 {activePoint.current.toFixed(1)} m³
+              </span>
+              <span className="text-[#64748B] font-normal font-num">
+                (均值 {activePoint.baseline.toFixed(1)})
+              </span>
+            </div>
+          </div>
 
-        <div className="flex items-center gap-4 text-xs text-[#64748B]">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#2568D4]" />
-            <span>选中实测</span>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#CBD5E1]" />
-            <span>其余周期</span>
-          </span>
+          <div className="flex items-center gap-4 text-xs text-[#64748B]">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#2568D4]" />
+              <span>选中实测</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#CBD5E1]" />
+              <span>其余周期</span>
+            </span>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* 7 天胶囊柱状区 */}
-      <div className="mt-4 flex-1 min-h-[144px] pt-2 flex items-end justify-between gap-3 relative">
+      <div className={`${narrow ? 'mt-3 min-h-[104px] gap-1.5' : 'mt-4 min-h-[132px] gap-3'} flex-1 pt-2 flex items-end justify-between relative`}>
         <div className="absolute inset-x-0 bottom-8 border-b border-dashed border-[#E2E8F0] pointer-events-none" />
         <div className="absolute inset-x-0 bottom-20 border-b border-dashed border-[#F1F5F9] pointer-events-none" />
 
@@ -502,7 +518,7 @@ export function BentoTrendCapsuleCard({
               key={point.day}
               type="button"
               onClick={() => setActiveIdx(idx)}
-              className="flex-1 h-full flex flex-col items-center justify-end group focus:outline-none"
+              className="flex-1 min-w-0 h-full flex flex-col items-center justify-end group focus:outline-none"
             >
               <div className="w-full max-w-[54px] flex-1 flex flex-col items-center justify-end">
                 <div
@@ -510,14 +526,14 @@ export function BentoTrendCapsuleCard({
                   style={{ height: `${barHeightPct}%` }}
                 >
                   <div
-                    className={`w-full h-3 rounded-full transition-colors ${
+                    className={`w-full ${narrow ? 'h-2' : 'h-3'} rounded-full transition-colors ${
                       isSelected
                         ? 'bg-[#93B8F2]'
                         : 'bg-[#DCE3EE] group-hover:bg-[#BFD6F7]'
                     }`}
                   />
                   <div
-                    className={`w-full flex-1 rounded-[14px] transition-colors flex items-end justify-center pb-2 ${
+                    className={`w-full flex-1 ${narrow ? 'rounded-[10px] pb-1' : 'rounded-[14px] pb-2'} transition-colors flex items-end justify-center ${
                       isSelected
                         ? 'bg-[#2568D4] text-white'
                         : 'bg-[#EDF1F7] text-[#64748B] group-hover:bg-[#E2E8F0]'
@@ -530,11 +546,11 @@ export function BentoTrendCapsuleCard({
                 </div>
               </div>
               <span
-                className={`mt-2 text-xs font-medium transition-colors ${
+                className={`mt-1.5 ${narrow ? 'text-[11px]' : 'text-xs'} font-medium transition-colors ${
                   isSelected ? 'text-[#2568D4] font-semibold' : 'text-[#64748B]'
                 }`}
               >
-                {point.day}
+                {narrow ? point.day.replace('周', '') : point.day}
               </span>
             </button>
           )
@@ -820,7 +836,7 @@ export function BentoReadinessGaugeCard({
 
   if (compact) {
     return (
-      <div className="bento-card h-full p-4 flex flex-col justify-between">
+      <div className="bento-card h-full overflow-hidden p-4 flex flex-col justify-between">
         <div className="flex items-center justify-between gap-2">
           <div className="text-sm font-semibold text-[#111827] truncate">设备健康就绪度</div>
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EEF4FD] text-[#2568D4] text-[10px] font-medium flex-shrink-0">

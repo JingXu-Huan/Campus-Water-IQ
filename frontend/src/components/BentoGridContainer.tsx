@@ -59,7 +59,7 @@ interface BentoGridContainerProps {
   editMode: boolean
   renderCard: (
     item: DashboardCardLayout,
-    meta: { compact: boolean; isDragging: boolean }
+    meta: { compact: boolean; narrow: boolean; isDragging: boolean }
   ) => ReactNode
 }
 
@@ -324,6 +324,7 @@ export function BentoGridContainer({
           const isDragging = dragState?.id === item.id
           const isResizing = resizeState?.id === item.id
           const isCompact = presetMeta.row === 1
+          const isNarrow = presetMeta.col === 3
 
           return (
             <motion.div
@@ -378,7 +379,7 @@ export function BentoGridContainer({
                   isDragging ? 'opacity-30 scale-[0.985]' : 'opacity-100'
                 }`}
               >
-                {renderCard(item, { compact: isCompact, isDragging })}
+                {renderCard(item, { compact: isCompact, narrow: isNarrow, isDragging })}
               </div>
 
               {/* 右下角隐形缩放热区：拖拉即可按预设吸附切换大小 */}

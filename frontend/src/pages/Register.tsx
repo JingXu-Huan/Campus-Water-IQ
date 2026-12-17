@@ -1,28 +1,41 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect, type ReactNode } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
+import { Button, Input, Segmented, Alert, Card, Space, Progress } from 'antd'
+import {
+  UserOutlined,
+  MailOutlined,
+  PhoneOutlined,
+  LockOutlined,
+  SafetyCertificateOutlined,
+  TeamOutlined,
+  SafetyOutlined,
+  CrownOutlined,
+  ArrowRightOutlined,
+  CheckCircleOutlined,
+} from '@ant-design/icons'
+import { Droplets } from 'lucide-react'
+import { motion } from 'framer-motion'
 import { authApi, SignUpResult } from '@/api/auth'
-import { Eye, EyeOff, Droplets, Mail, Phone, Lock, User, MessageSquare, Loader2, Check, X, ArrowRight, Shield, ShieldCheck, Users } from 'lucide-react'
-import { motion, AnimatePresence } from 'framer-motion'
-import * as React from "react";
+import { PALETTE } from '@/theme/themeConfig'
 
 type RegisterMethod = 'email' | 'phone'
 
-// 角色类型
 type UserRole = {
   value: number
   label: string
   desc: string
-  icon: React.ReactNode
+  icon: ReactNode
 }
 
 const ROLES: UserRole[] = [
-  { value: 1, label: '普通用户', desc: '查看用水数据、提交报修', icon: <Users className="w-5 h-5" /> },
-  { value: 2, label: '运维人员', desc: '设备管理、参数配置', icon: <Shield className="w-5 h-5" /> },
-  { value: 3, label: '管理员', desc: '系统管理、全权限操作', icon: <ShieldCheck className="w-5 h-5" /> },
+  { value: 1, label: '普通用户', desc: '查看用水数据、提交报修', icon: <TeamOutlined /> },
+  { value: 2, label: '运维人员', desc: '设备管理、参数配置', icon: <SafetyOutlined /> },
+  { value: 3, label: '管理员', desc: '系统管理、全权限操作', icon: <CrownOutlined /> },
 ]
 
-// 密码强度检查
-const getPasswordStrength = (password: string): { level: number; label: string; color: string } => {
+const getPasswordStrength = (
+  password: string
+): { percent: number; label: string; color: string } => {
   let strength = 0
   if (password.length >= 6) strength++
   if (password.length >= 8) strength++
@@ -30,24 +43,27 @@ const getPasswordStrength = (password: string): { level: number; label: string; 
   if (/\d/.test(password)) strength++
   if (/[!@#$%^&*(),.?":{}|<>]/.test(password)) strength++
 
-  if (strength <= 1) return { level: 1, label: '太弱', color: 'bg-red-500' }
-  if (strength <= 2) return { level: 2, label: '较弱', color: 'bg-orange-500' }
-  if (strength <= 3) return { level: 3, label: '中等', color: 'bg-yellow-500' }
-  if (strength <= 4) return { level: 4, label: '较强', color: 'bg-green-500' }
-  return { level: 5, label: '很强', color: 'bg-green-600' }
+  if (strength <= 1) return { percent: 20, label: '较弱', color: PALETTE.danger }
+  if (strength <= 2) return { percent: 45, label: '一般', color: PALETTE.warning }
+  if (strength <= 3) return { percent: 70, label: '中等', color: PALETTE.brand }
+  if (strength <= 4) return { percent: 85, label: '较强', color: PALETTE.teal }
+  return { percent: 100, label: '安全', color: PALETTE.success }
 }
 
 export default function Register() {
   const navigate = useNavigate()
-  
+
+  useEffect(() => {
+    document.title = '校园水务数字孪生平台 - 注册'
+  }, [])
+
   const [registerMethod, setRegisterMethod] = useState<RegisterMethod>('email')
   const [identifier, setIdentifier] = useState('')
   const [credential, setCredential] = useState('')
   const [confirmPwd, setConfirmPwd] = useState('')
   const [nickname, setNickname] = useState('')
   const [code, setCode] = useState('')
-  const [role, setRole] = useState<number>(1) // 默认普通用户
-  const [showPassword, setShowPassword] = useState(false)
+  const [role, setRole] = useState<number>(1)
   const [loading, setLoading] = useState(false)
   const [sendingCode, setSendingCode] = useState(false)
   const [countdown, setCountdown] = useState(0)
@@ -55,9 +71,10 @@ export default function Register() {
   const [success, setSuccess] = useState('')
 
   const passwordStrength = useMemo(() => getPasswordStrength(credential), [credential])
-  const passwordMatch = useMemo(() => 
-    credential && confirmPwd ? credential === confirmPwd : null
-  , [credential, confirmPwd])
+  const passwordMatch = useMemo(
+    () => (credential && confirmPwd ? credential === confirmPwd : null),
+    [credential, confirmPwd]
+  )
 
   const sendCode = async () => {
     if (!identifier) {
@@ -73,7 +90,7 @@ export default function Register() {
     setSendingCode(true)
     setError('')
     try {
-      await authApi.sendSignUpEmailCode(identifier) as unknown
+      await authApi.sendSignUpEmailCode(identifier)
       setSuccess('验证码已发送到您的邮箱')
       setCountdown(60)
       const timer = setInterval(() => {
@@ -96,29 +113,21 @@ export default function Register() {
     e.preventDefault()
     setError('')
     setSuccess('')
-    
-    if (!nickname.trim()) {
-      setError('请输入昵称')
-      return
-    }
-    if (nickname.length < 2) {
-      setError('昵称至少2个字符')
+
+    if (!nickname.trim() || nickname.trim().length < 2) {
+      setError('请输入至少 2 个字符的昵称')
       return
     }
     if (!identifier) {
-      setError('请输入邮箱')
+      setError('请输入邮箱地址')
       return
     }
     if (!code) {
       setError('请输入验证码')
       return
     }
-    if (!credential) {
-      setError('请输入密码')
-      return
-    }
-    if (credential.length < 6) {
-      setError('密码长度至少6位')
+    if (!credential || credential.length < 6) {
+      setError('密码长度至少 6 位')
       return
     }
     if (credential !== confirmPwd) {
@@ -128,17 +137,18 @@ export default function Register() {
 
     setLoading(true)
     try {
-      const res = await authApi.signUp({
+      const res = (await authApi.signUp({
         type: registerMethod === 'email' ? 'MAIL_AND_CODE' : 'PHONE_AND_CODE',
         identifier,
         credential: code,
         pwd: credential,
-        nickname,
-        role
-      }) as unknown as SignUpResult
-      
-      if (res.isSuccess) {
-        setSuccess('注册成功！正在跳转...')
+        nickname: nickname.trim(),
+        role,
+      })) as unknown as SignUpResult
+
+      const isOk = Boolean(res.success ?? res.isSuccess)
+      if (isOk) {
+        setSuccess('注册成功！正在跳转登录页面...')
         setTimeout(() => navigate('/login'), 1500)
       } else {
         setError(res.msg || '注册失败')
@@ -151,324 +161,227 @@ export default function Register() {
   }
 
   return (
-    <div className="min-h-screen flex">
-      {/* 左侧装饰区域 */}
-      <div className="hidden lg:flex lg:w-1/2 relative bg-gradient-to-br from-primary-600 to-water overflow-hidden">
-        <div className="absolute inset-0">
-          <div className="absolute top-20 right-20 w-72 h-72 bg-white/10 rounded-full blur-3xl"></div>
-          <div className="absolute bottom-20 left-20 w-96 h-96 bg-white/10 rounded-full blur-3xl"></div>
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-80 h-80 border border-white/20 rounded-full"></div>
+    <div className="min-h-screen flex bg-[#F4F7F9]">
+      {/* 左侧品牌区 */}
+      <div
+        className="hidden lg:flex lg:w-1/2 relative overflow-hidden"
+        style={{
+          background: 'linear-gradient(145deg, #172A3A 0%, #234962 52%, #2A6F8E 100%)',
+        }}
+      >
+        <div className="absolute inset-0 pointer-events-none">
+          <div className="absolute top-24 right-16 w-72 h-72 rounded-full bg-sky-200/10 blur-3xl" />
+          <div className="absolute bottom-20 left-16 w-80 h-80 rounded-full bg-teal-200/10 blur-3xl" />
         </div>
-        <div className="relative z-10 flex flex-col justify-center items-center w-full text-white p-12">
-          <motion.div 
-            initial={{ scale: 0.8, opacity: 0 }}
+
+        <div className="relative z-10 flex flex-col justify-center items-center w-full text-slate-100 p-12">
+          <motion.div
+            initial={{ scale: 0.9, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
-            transition={{ duration: 0.6 }}
-            className="w-32 h-32 bg-white/20 backdrop-blur-sm rounded-3xl flex items-center justify-center mb-8"
+            transition={{ duration: 0.5 }}
+            className="w-24 h-24 rounded-3xl bg-white/10 border border-white/15 backdrop-blur-md flex items-center justify-center mb-8"
           >
-            <Droplets className="w-16 h-16" />
+            <Droplets className="w-12 h-12 text-sky-200" />
           </motion.div>
-          <motion.h1 
-            initial={{ y: 20, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ duration: 0.6, delay: 0.2 }}
-            className="text-4xl font-bold text-center mb-4"
-          >
-            加入我们
-          </motion.h1>
-          <motion.p 
-            initial={{ y: 20, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ duration: 0.6, delay: 0.3 }}
-            className="text-xl text-white/80 text-center max-w-md"
-          >
-            创建账号，体验智慧水务管理
-          </motion.p>
-          <motion.div 
-            initial={{ y: 20, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ duration: 0.6, delay: 0.4 }}
-            className="mt-12 space-y-4 text-left"
-          >
+          <h1 className="text-3xl font-semibold tracking-wide text-center mb-3">加入智慧水务</h1>
+          <p className="text-base text-slate-300 text-center max-w-md mb-10">
+            创建账号，协同参与校园用水的监测、预测与高效运维
+          </p>
+
+          <div className="space-y-3.5 text-sm text-slate-200">
             {[
-              '实时监测用水数据',
-              'AI智能分析预测',
-              '3D数字孪生可视化',
-              '异常报警及时推送'
-            ].map((item, i) => (
-              <motion.div 
-                key={i}
-                initial={{ x: -20, opacity: 0 }}
-                animate={{ x: 0, opacity: 1 }}
-                transition={{ duration: 0.3, delay: 0.5 + i * 0.1 }}
-                className="flex items-center gap-3"
-              >
-                <div className="w-6 h-6 rounded-full bg-white/20 flex items-center justify-center">
-                  <Check className="w-4 h-4" />
-                </div>
+              '实时监测楼宇水表与水质传感器状态',
+              'AI 模型辅助趋势预测与节水决策',
+              '虚拟管网数字孪生参数仿真控制',
+              '设备异常自动告警与工单闭环处理',
+            ].map((item) => (
+              <div key={item} className="flex items-center gap-3">
+                <CheckCircleOutlined className="text-sky-300" />
                 <span>{item}</span>
-              </motion.div>
+              </div>
             ))}
-          </motion.div>
+          </div>
         </div>
       </div>
 
       {/* 右侧注册表单 */}
-      <div className="w-full lg:w-1/2 flex items-center justify-center p-8 bg-gray-50">
-        <motion.div 
-          initial={{ opacity: 0, y: 20 }}
+      <div className="w-full lg:w-1/2 flex items-center justify-center p-6 sm:p-10">
+        <motion.div
+          initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
+          transition={{ duration: 0.45 }}
           className="w-full max-w-md"
         >
-          <div className="bg-white rounded-3xl shadow-xl p-8 border border-gray-100">
-            <div className="lg:hidden text-center mb-8">
-              <div className="inline-flex items-center justify-center w-16 h-16 bg-gradient-to-br from-primary-600 to-water rounded-2xl mb-4">
-                <Droplets className="w-8 h-8 text-white" />
-              </div>
-              <h1 className="text-2xl font-bold text-gray-900">校园水务数字孪生平台</h1>
+          <Card
+            variant="outlined"
+            className="soft-card rounded-3xl"
+            styles={{ body: { padding: '24px 26px' } }}
+          >
+            <div className="mb-5">
+              <h2 className="text-2xl font-semibold text-slate-800 mb-1">创建账号</h2>
+              <p className="text-sm text-slate-500">填写基本信息完成注册</p>
             </div>
 
-            <h2 className="text-2xl font-bold text-gray-900 mb-2">创建账号</h2>
-            <p className="text-gray-500 mb-8">填写以下信息完成注册</p>
+            <Segmented
+              block
+              size="large"
+              value={registerMethod}
+              onChange={(val) => setRegisterMethod(val as RegisterMethod)}
+              className="mb-1.5"
+              options={[
+                { label: '邮箱注册', value: 'email' },
+                { label: '手机注册 (开发中)', value: 'phone', disabled: true },
+              ]}
+            />
+            <p className="text-xs text-slate-400 mb-5">目前仅开放邮箱验证码注册</p>
 
-            {/* 注册方式切换 */}
-            <div className="flex rounded-2xl bg-gray-100 p-1.5 mb-2">
-              {([
-                { key: 'email', label: '邮箱注册', disabled: false },
-                { key: 'phone', label: '手机注册', disabled: true }
-              ] as const).map(({ key, label, disabled }) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => !disabled && setRegisterMethod(key)}
-                  disabled={disabled}
-                  className={`flex-1 py-2.5 px-3 rounded-xl text-sm font-medium transition-all duration-200 ${
-                    registerMethod === key && !disabled
-                      ? 'bg-white text-primary-600 shadow-md'
-                      : disabled
-                        ? 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                        : 'text-gray-500 hover:text-gray-700'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <p className="text-xs text-gray-400 mb-6">📱 手机注册正在开发中，敬请期待</p>
-
-            <form onSubmit={handleSubmit} className="space-y-4">
-              {/* 昵称 */}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">昵称</label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-gray-400">
-                    <User className="w-5 h-5" />
-                  </div>
-                  <input
-                    type="text"
+            <form onSubmit={handleSubmit}>
+              <Space orientation="vertical" size="small" className="w-full">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">昵称</label>
+                  <Input
+                    size="large"
+                    prefix={<UserOutlined className="text-slate-400" />}
                     value={nickname}
                     onChange={(e) => setNickname(e.target.value)}
-                    placeholder="请输入昵称"
-                    className="w-full pl-12 pr-4 py-3.5 bg-gray-50 border-2 border-gray-100 rounded-xl focus:bg-white focus:border-primary-500 focus:outline-none transition-all text-gray-800 placeholder:text-gray-400"
+                    placeholder="请输入昵称（至少 2 个字符）"
                   />
                 </div>
-              </div>
 
-              {/* 邮箱/手机 */}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  {registerMethod === 'email' ? '邮箱' : '手机号'}
-                </label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-gray-400">
-                    {registerMethod === 'email' ? <Mail className="w-5 h-5" /> : <Phone className="w-5 h-5" />}
-                  </div>
-                  <input
-                    type="text"
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    {registerMethod === 'email' ? '邮箱' : '手机号'}
+                  </label>
+                  <Input
+                    size="large"
+                    prefix={
+                      registerMethod === 'email' ? (
+                        <MailOutlined className="text-slate-400" />
+                      ) : (
+                        <PhoneOutlined className="text-slate-400" />
+                      )
+                    }
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder={registerMethod === 'email' ? '请输入邮箱' : '请输入手机号'}
-                    className="w-full pl-12 pr-4 py-3.5 bg-gray-50 border-2 border-gray-100 rounded-xl focus:bg-white focus:border-primary-500 focus:outline-none transition-all text-gray-800 placeholder:text-gray-400"
+                    placeholder="请输入邮箱地址"
                   />
                 </div>
-              </div>
 
-              {/* 验证码 */}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">验证码</label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-gray-400">
-                    <MessageSquare className="w-5 h-5" />
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">验证码</label>
+                  <div className="flex gap-2">
+                    <Input
+                      size="large"
+                      prefix={<SafetyCertificateOutlined className="text-slate-400" />}
+                      value={code}
+                      onChange={(e) => setCode(e.target.value)}
+                      placeholder="请输入验证码"
+                    />
+                    <Button
+                      size="large"
+                      onClick={sendCode}
+                      loading={sendingCode}
+                      disabled={countdown > 0 || !identifier.includes('@')}
+                      className="flex-shrink-0"
+                    >
+                      {countdown > 0 ? `${countdown}s` : '获取验证码'}
+                    </Button>
                   </div>
-                  <input
-                    type="text"
-                    value={code}
-                    onChange={(e) => setCode(e.target.value)}
-                    placeholder="请输入验证码"
-                    className="w-full pl-12 pr-36 py-3.5 bg-gray-50 border-2 border-gray-100 rounded-xl focus:bg-white focus:border-primary-500 focus:outline-none transition-all text-gray-800 placeholder:text-gray-400"
-                  />
-                  <button
-                    type="button"
-                    onClick={sendCode}
-                    disabled={countdown > 0 || sendingCode || (registerMethod === 'email' && !identifier.includes('@'))}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 px-4 py-2 text-sm font-medium rounded-lg transition-all disabled:text-gray-400 disabled:cursor-not-allowed bg-primary-50 text-primary-600 hover:bg-primary-100"
-                  >
-                    {countdown > 0 ? `${countdown}s` : sendingCode ? '发送中...' : '获取验证码'}
-                  </button>
                 </div>
-              </div>
 
-              {/* 密码 */}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">密码</label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-gray-400">
-                    <Lock className="w-5 h-5" />
-                  </div>
-                  <input
-                    type={showPassword ? 'text' : 'password'}
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">密码</label>
+                  <Input.Password
+                    size="large"
+                    prefix={<LockOutlined className="text-slate-400" />}
                     value={credential}
                     onChange={(e) => setCredential(e.target.value)}
-                    placeholder="请输入密码（至少6位）"
-                    className="w-full pl-12 pr-14 py-3.5 bg-gray-50 border-2 border-gray-100 rounded-xl focus:bg-white focus:border-primary-500 focus:outline-none transition-all text-gray-800 placeholder:text-gray-400"
+                    placeholder="请输入密码（至少 6 位）"
                   />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute inset-y-0 right-0 pr-4 flex items-center text-gray-400 hover:text-gray-600 transition-colors"
-                  >
-                    {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                  </button>
+                  {credential && (
+                    <div className="mt-2">
+                      <Progress
+                        percent={passwordStrength.percent}
+                        strokeColor={passwordStrength.color}
+                        railColor="#E2E8F0"
+                        size="small"
+                        showInfo={false}
+                      />
+                      <div className="flex justify-between text-xs mt-0.5">
+                        <span style={{ color: passwordStrength.color }}>
+                          密码强度：{passwordStrength.label}
+                        </span>
+                        <span className="text-slate-400">建议包含大小写字母、数字与符号</span>
+                      </div>
+                    </div>
+                  )}
                 </div>
-                {/* 密码强度指示器 */}
-                {credential && (
-                  <div className="mt-2">
-                    <div className="flex gap-1.5 mb-1">
-                      {[1, 2, 3, 4, 5].map((level) => (
-                        <div
-                          key={level}
-                          className={`h-1.5 flex-1 rounded-full transition-colors ${
-                            level <= passwordStrength.level ? passwordStrength.color : 'bg-gray-200'
-                          }`}
-                        />
-                      ))}
-                    </div>
-                    <div className="flex justify-between text-xs">
-                      <span className={passwordStrength.color.replace('bg-', 'text-')}>{passwordStrength.label}</span>
-                      <span className="text-gray-400">建议使用8位以上包含大小写字母、数字和符号的密码</span>
-                    </div>
-                  </div>
-                )}
-              </div>
 
-              {/* 确认密码 */}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">确认密码</label>
-                <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none text-gray-400">
-                    <Lock className="w-5 h-5" />
-                  </div>
-                  <input
-                    type={showPassword ? 'text' : 'password'}
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">确认密码</label>
+                  <Input.Password
+                    size="large"
+                    prefix={<LockOutlined className="text-slate-400" />}
                     value={confirmPwd}
                     onChange={(e) => setConfirmPwd(e.target.value)}
                     placeholder="请再次输入密码"
-                    className={`w-full pl-12 pr-12 py-3.5 bg-gray-50 border-2 rounded-xl focus:bg-white focus:outline-none transition-all text-gray-800 placeholder:text-gray-400 ${
-                      passwordMatch === true 
-                        ? 'border-green-500 focus:border-green-500' 
-                        : passwordMatch === false 
-                          ? 'border-red-500 focus:border-red-500'
-                          : 'border-gray-100 focus:border-primary-500'
-                    }`}
+                    status={passwordMatch === false ? 'error' : undefined}
                   />
-                  <div className="absolute inset-y-0 right-0 pr-4 flex items-center">
-                    {passwordMatch === true && <Check className="w-5 h-5 text-green-500" />}
-                    {passwordMatch === false && <X className="w-5 h-5 text-red-500" />}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-2">选择角色</label>
+                  <div className="grid grid-cols-3 gap-2.5">
+                    {ROLES.map((r) => {
+                      const active = role === r.value
+                      return (
+                        <button
+                          key={r.value}
+                          type="button"
+                          onClick={() => setRole(r.value)}
+                          className={`flex flex-col items-center justify-center p-3 rounded-xl border transition-all ${
+                            active
+                              ? 'border-primary-500 bg-primary-50 text-primary-700'
+                              : 'border-slate-200 bg-slate-50/70 hover:border-slate-300 text-slate-600'
+                          }`}
+                        >
+                          <span className={`text-lg mb-1 ${active ? 'text-primary-500' : 'text-slate-400'}`}>
+                            {r.icon}
+                          </span>
+                          <span className="text-xs font-medium">{r.label}</span>
+                        </button>
+                      )
+                    })}
                   </div>
+                  <p className="mt-1.5 text-xs text-slate-400">
+                    {ROLES.find((r) => r.value === role)?.desc}
+                  </p>
                 </div>
-              </div>
 
-              {/* 角色选择 */}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-3">选择角色</label>
-                <div className="grid grid-cols-3 gap-3">
-                  {ROLES.map((r) => (
-                    <button
-                      key={r.value}
-                      type="button"
-                      onClick={() => setRole(r.value)}
-                      className={`flex flex-col items-center justify-center p-3 rounded-xl border-2 transition-all ${
-                        role === r.value
-                          ? 'border-primary-500 bg-primary-50 text-primary-700'
-                          : 'border-gray-100 bg-gray-50 hover:border-gray-200 text-gray-600'
-                      }`}
-                    >
-                      <div className={`mb-2 ${role === r.value ? 'text-primary-600' : 'text-gray-400'}`}>
-                        {r.icon}
-                      </div>
-                      <span className="text-sm font-medium">{r.label}</span>
-                    </button>
-                  ))}
-                </div>
-                <p className="mt-2 text-xs text-gray-500">
-                  {ROLES.find(r => r.value === role)?.desc}
-                </p>
-              </div>
+                {error && <Alert type="error" title={error} showIcon />}
+                {success && <Alert type="success" title={success} showIcon />}
 
-              {/* 错误/成功提示 */}
-              <AnimatePresence>
-                {error && (
-                  <motion.div
-                    initial={{ opacity: 0, height: 0 }}
-                    animate={{ opacity: 1, height: 'auto' }}
-                    exit={{ opacity: 0, height: 0 }}
-                    className="text-red-500 text-sm bg-red-50 px-4 py-3 rounded-xl"
-                  >
-                    {error}
-                  </motion.div>
-                )}
-                {success && (
-                  <motion.div
-                    initial={{ opacity: 0, height: 0 }}
-                    animate={{ opacity: 1, height: 'auto' }}
-                    exit={{ opacity: 0, height: 0 }}
-                    className="text-green-500 text-sm bg-green-50 px-4 py-3 rounded-xl flex items-center gap-2"
-                  >
-                    <Check className="w-4 h-4" />
-                    {success}
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              {/* 注册按钮 */}
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full py-3.5 px-4 bg-gradient-to-r from-water to-primary-600 hover:from-water/90 hover:to-primary-700 text-white font-semibold rounded-xl transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-lg shadow-primary-500/25"
-              >
-                {loading ? (
-                  <>
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                    注册中...
-                  </>
-                ) : (
-                  <>
-                    注册
-                    <ArrowRight className="w-5 h-5" />
-                  </>
-                )}
-              </button>
+                <Button
+                  type="primary"
+                  htmlType="submit"
+                  size="large"
+                  block
+                  loading={loading}
+                  icon={<ArrowRightOutlined />}
+                  iconPlacement="end"
+                >
+                  完成注册
+                </Button>
+              </Space>
             </form>
 
-            {/* 登录链接 */}
-            <div className="mt-8 text-center">
-              <span className="text-gray-500">已有账号？</span>
-              <Link to="/login" className="text-primary-600 hover:text-primary-700 font-semibold ml-1.5 transition-colors">
+            <div className="mt-6 text-center text-sm">
+              <span className="text-slate-500">已有账号？</span>
+              <Link to="/login" className="text-primary-500 hover:text-primary-600 font-medium ml-1">
                 立即登录
               </Link>
             </div>
-          </div>
+          </Card>
         </motion.div>
       </div>
     </div>

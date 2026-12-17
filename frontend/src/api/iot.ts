@@ -1,6 +1,52 @@
-import axios from 'axios'
+import axios, { type AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
+import { getAuthToken } from './client'
 
-const getToken = () => { try { const authData = localStorage.getItem("auth-storage"); if (authData) { const parsed = JSON.parse(authData); return parsed.state?.token || parsed.token || null; } } catch (e) { console.error("Failed to parse auth token:", e); } return null; }
+const getToken = getAuthToken
+
+interface ApiResult<T = unknown> {
+    code?: string
+    message?: string
+    msg?: string
+    data?: T
+    mode?: string
+}
+
+const DEVICE_SUCCESS_CODES = new Set([
+    '00000',
+    '0',
+    '200',
+    'DEV_1001',
+    'DEV_1002',
+    'DEV_1003',
+    'DEV_1004',
+    'DEV_1005',
+    'MTR_4001',
+])
+
+function attachAuthToken(config: InternalAxiosRequestConfig) {
+    const token = getToken()
+    if (token) {
+        config.headers.Authorization = `Bearer ${token}`
+    }
+    return config
+}
+
+function handleApiError(error: AxiosError<{ message?: string }>) {
+    console.error('API Error:', error)
+    const message = error.response?.data?.message || '请求失败，请稍后重试'
+    return Promise.reject(new Error(message))
+}
+
+function normalizeTextOrEmptyResponse(response: AxiosResponse) {
+    const data = response.data
+    if (typeof data === 'string') {
+        return { code: '200', message: 'success', data }
+    }
+    if (data === null || data === undefined || data === '') {
+        return { code: '200', message: 'success', data }
+    }
+    return data
+}
 
 // IoT-device 服务 (楼宇配置) - 走网关 /device/**
 const iotDeviceApi = axios.create({
@@ -32,14 +78,6 @@ const iotMonitorApi = axios.create({
     withCredentials: false,
 })
 
-iotMonitorApi.interceptors.request.use((config: any) => {
-    const token = getToken()
-    if (token) {
-        config.headers.Authorization = `Bearer ${token}`
-    }
-    return config
-})
-
 // IoT-event 服务 (告警管理) - 走网关 /warn/**
 const iotEventApi = axios.create({
     baseURL: '/api',
@@ -50,81 +88,47 @@ const iotEventApi = axios.create({
     withCredentials: false,
 })
 
-iotEventApi.interceptors.request.use((config: any) => {
-    const token = getToken()
-    if (token) {
-        config.headers.Authorization = `Bearer ${token}`
-    }
-    return config
-})
+iotMonitorApi.interceptors.request.use(attachAuthToken)
+iotEventApi.interceptors.request.use(attachAuthToken)
+iotDeviceApi.interceptors.request.use(attachAuthToken)
+iotDataApi.interceptors.request.use(attachAuthToken)
 
-// 请求拦截器
-iotDeviceApi.interceptors.request.use((config: any) => {
-    const token = getToken()
-    if (token) {
-        config.headers.Authorization = `Bearer ${token}`
-    }
-    return config
-})
-
-iotDataApi.interceptors.request.use((config: any) => {
-    const token = getToken()
-    if (token) {
-        config.headers.Authorization = `Bearer ${token}`
-    }
-    return config
-})
-
-iotEventApi.interceptors.request.use((config: any) => {
-    const token = getToken()
-    if (token) {
-        config.headers.Authorization = `Bearer ${token}`
-    }
-    return config
-})
-
-// 响应拦截器
-iotDeviceApi.interceptors.response.use(
-    (response: any) => {
-        const data = response.data
-        // 如果返回的是字符串（非JSON），包装成对象
-        if (typeof data === 'string') {
-            return {code: '200', message: 'success', data: data}
-        }
-        // 如果返回的是 null 或空，也包装成成功对象
-        if (data === null || data === undefined || data === '') {
-            return {code: '200', message: 'success', data: data}
-        }
-        return data
-    },
-    (error: any) => {
-        console.error('API Error:', error)
-        const message = error.response?.data?.message || '请求失败，请稍后重试'
-        return Promise.reject(new Error(message))
-    }
-)
+iotDeviceApi.interceptors.response.use(normalizeTextOrEmptyResponse, handleApiError)
 
 iotDataApi.interceptors.response.use(
-    (response: any) => {
+    (response: AxiosResponse) => {
         const data = response.data
-        // 如果是 Blob 或 ArrayBuffer，直接返回（用于文件下载）
         if (data instanceof Blob || data instanceof ArrayBuffer) {
             return response
         }
-        if (typeof data === 'string') {
-            return {code: '200', message: 'success', data: data}
-        }
-        if (data === null || data === undefined || data === '') {
-            return {code: '200', message: 'success', data: data}
-        }
-        return data
+        return normalizeTextOrEmptyResponse(response)
     },
-    (error: any) => {
-        console.error('API Error:', error)
-        const message = error.response?.data?.message || '请求失败，请稍后重试'
-        return Promise.reject(new Error(message))
-    }
+    handleApiError
 )
+
+async function executeDeviceCommand(
+    request: () => Promise<unknown>,
+    defaultSuccessMessage: string,
+    defaultErrorMessage: string,
+    options: { fallbackDataAsMessage?: boolean } = {}
+): Promise<{ success: boolean; message: string }> {
+    try {
+        const res = (await request()) as ApiResult<string>
+        const isSuccess = Boolean(res?.code && DEVICE_SUCCESS_CODES.has(res.code))
+        const message =
+            res?.message ||
+            res?.msg ||
+            (options.fallbackDataAsMessage ? res?.data : undefined) ||
+            defaultSuccessMessage
+        return { success: isSuccess, message }
+    } catch (error) {
+        console.error(defaultErrorMessage, error)
+        return {
+            success: false,
+            message: error instanceof Error ? error.message : defaultErrorMessage,
+        }
+    }
+}
 
 export interface WaterUsageData {
     value: number
@@ -149,10 +153,12 @@ export const formatDate = (date: Date): string => {
 }
 
 // 后端无数据时可能返回 {data: null}，不能对整个响应对象执行 Number()。
-const normalizeUsage = (response: any, fallback = 0): number => {
-    const value = response?.data !== null && response?.data !== undefined
-        ? response.data
-        : (typeof response === 'number' || typeof response === 'string' ? response : fallback)
+const normalizeUsage = (response: unknown, fallback = 0): number => {
+    const maybeObj = response as ApiResult<unknown> | null | undefined
+    const value =
+        maybeObj && typeof maybeObj === 'object' && maybeObj.data !== null && maybeObj.data !== undefined
+            ? maybeObj.data
+            : (typeof response === 'number' || typeof response === 'string' ? response : fallback)
     const numeric = Number(value)
     return Number.isFinite(numeric) && numeric >= 0 ? numeric : fallback
 }
@@ -413,8 +419,12 @@ export const iotApi = {
     // 获取离线率
     getOfflineRate: async (): Promise<number> => {
         try {
-            const res = await iotMonitorApi.get<number>('/Data/getOffLineRate')
-            return res?.data ?? res ?? 0
+            const res = await iotMonitorApi.get<unknown>('/Data/getOffLineRate')
+            const payload = res?.data as ApiResult<unknown> | number | string | undefined
+            if (payload && typeof payload === 'object' && 'data' in payload) {
+                return normalizeUsage(payload.data)
+            }
+            return normalizeUsage(payload)
         } catch (error) {
             console.error('获取离线率失败:', error)
             return 0
@@ -615,10 +625,8 @@ export const iotApi = {
     // 获取设备健康评分
     getHealthyScore: async (): Promise<number> => {
         try {
-            const res = await iotDataApi.get<number>('/Data/healthyScoreOfDevices')
-            // 处理响应可能是 { data: number } 或直接 number
-            const value = res?.data ?? res ?? 0
-            return typeof value === 'number' ? value : Number(value) || 0
+            const res = await iotDataApi.get<unknown>('/Data/healthyScoreOfDevices')
+            return normalizeUsage(res)
         } catch (error) {
             console.error('获取健康评分失败:', error)
             return 0
@@ -628,10 +636,8 @@ export const iotApi = {
     // 获取水质合格率
     getQualityRate: async (): Promise<number> => {
         try {
-            const res = await iotDataApi.get<number>('/Data/waterQualityRate')
-            // 处理响应可能是 { data: number } 或直接 number
-            const value = res?.data ?? res ?? 0
-            return typeof value === 'number' ? value : Number(value) || 0
+            const res = await iotDataApi.get<unknown>('/Data/waterQualityRate')
+            return normalizeUsage(res)
         } catch (error) {
             console.error('获取水质合格率失败:', error)
             return 0
@@ -641,58 +647,32 @@ export const iotApi = {
     // ==================== 数字孪生相关API (IoT-device) ====================
 
     // 初始化设备
-    initDevices: async (params: {
+    initDevices: (params: {
         dormitoryBuildings?: number
         educationBuildings?: number
         experimentBuildings?: number
         floors?: number
         rooms?: number
-    } = {}): Promise<{ success: boolean; message: string }> => {
-        try {
-            const res = await iotDeviceApi.get('/device/init', {params}) as any
-            return {
-                success:
-                    res?.code === 'DEV_1002' || res?.code === '200' ||
-                    res?.code === 'DEV_1001' || res?.code === 'MTR_4001' ||
-                    res?.code === 'DEV_1003' ,
-                message: res?.message || res?.msg || '初始化成功'
-            }
-        } catch (error: any) {
-            console.error('初始化设备失败:', error)
-            return {
-                success: false,
-                message: error?.message || '初始化失败'
-            }
-        }
-    },
+    } = {}): Promise<{ success: boolean; message: string }> =>
+        executeDeviceCommand(
+            () => iotDeviceApi.get('/device/init', { params }),
+            '初始化成功',
+            '初始化失败'
+        ),
 
     // 重置所有设备
-    resetDevices: async (): Promise<{ success: boolean; message: string }> => {
-        try {
-            const res = await iotDeviceApi.get('/device/destroyAll') as any
-            return {
-                success:
-                    res?.code === 'DEV_1002' || res?.code === '200' ||
-                    res?.code === 'DEV_1001' || res?.code === 'MTR_4001'||
-                    res?.code==='DEV_1004'
-                ,
-                message: res?.message || res?.msg || '重置成功'
-            }
-        } catch (error: any) {
-            console.error('重置设备失败:', error)
-            return {
-                success: false,
-                message: error?.message || '重置失败'
-            }
-        }
-    },
+    resetDevices: (): Promise<{ success: boolean; message: string }> =>
+        executeDeviceCommand(
+            () => iotDeviceApi.get('/device/destroyAll'),
+            '重置成功',
+            '重置失败'
+        ),
 
     // 获取已开启设备数量
     getDeviceNums: async (): Promise<number> => {
         try {
-            const res = await iotDeviceApi.get('/device/getDevicesNum') as any
-            console.log('getDeviceNums response:', res)
-            return res?.data ?? res ?? 0
+            const res = (await iotDeviceApi.get('/device/getDevicesNum')) as ApiResult<number> | number
+            return typeof res === 'number' ? res : res?.data ?? 0
         } catch (error) {
             console.error('获取设备数量失败:', error)
             return 0
@@ -702,9 +682,7 @@ export const iotApi = {
     // 检查设备是否已初始化
     checkIsInitialized: async (): Promise<boolean> => {
         try {
-            const res = await iotDeviceApi.get('/device/isInit') as any
-            console.log('isInit response:', res, 'type:', typeof res)
-            // 处理直接返回 true 或 { data: true } 两种格式
+            const res = (await iotDeviceApi.get('/device/isInit')) as ApiResult<boolean | string> | boolean
             if (typeof res === 'boolean') return res
             return res?.data === true || res?.data === 'true'
         } catch (error) {
@@ -716,34 +694,29 @@ export const iotApi = {
     // 获取任务运行状态
     getTaskStatus: async (): Promise<{ meterRunning: boolean; sensorRunning: boolean }> => {
         try {
-            const res = await iotDeviceApi.get('/device/taskStatus') as any
-            console.log('========== taskStatus response:', JSON.stringify(res))
-
-            // 兼容各种返回格式
-            let data = res
-            if (res?.data) data = res.data
+            const res = (await iotDeviceApi.get('/device/taskStatus')) as
+                | ApiResult<{ meterRunning?: unknown; sensorRunning?: unknown } | string>
+                | { meterRunning?: unknown; sensorRunning?: unknown }
+            let data: unknown = (res as ApiResult)?.data ?? res
             if (typeof data === 'string') {
                 data = JSON.parse(data)
             }
-
-            console.log('========== taskStatus data:', JSON.stringify(data))
-
-            const meterRunning = data?.meterRunning === true || data?.meterRunning === 'true' || data?.meterRunning === 1
-            const sensorRunning = data?.sensorRunning === true || data?.sensorRunning === 'true' || data?.sensorRunning === 1
-
-            console.log('========== parsed:', {meterRunning, sensorRunning})
-
-            return {meterRunning, sensorRunning}
+            const parsed = (data ?? {}) as Record<string, unknown>
+            const meterRunning =
+                parsed.meterRunning === true || parsed.meterRunning === 'true' || parsed.meterRunning === 1
+            const sensorRunning =
+                parsed.sensorRunning === true || parsed.sensorRunning === 'true' || parsed.sensorRunning === 1
+            return { meterRunning, sensorRunning }
         } catch (error) {
             console.error('获取任务状态失败:', error)
-            return {meterRunning: false, sensorRunning: false}
+            return { meterRunning: false, sensorRunning: false }
         }
     },
 
     // 获取 IoT-device 当前生效的 Nacos 远端配置（只读）
     getDeviceConfig: async (): Promise<IotDeviceConfig> => {
-        const res = await iotDeviceApi.get('/device/config') as any
-        const data = res?.data ?? res
+        const res = (await iotDeviceApi.get('/device/config')) as ApiResult<Record<string, unknown>>
+        const data = (res?.data ?? res) as Record<string, unknown>
 
         if (!data || typeof data !== 'object') {
             throw new Error('IoT-device 配置响应为空')
@@ -769,237 +742,112 @@ export const iotApi = {
             pmax: toNumber(data.pmax, 'pmax'),
             pnotCredible: toNumber(data.pnotCredible, 'pnotCredible'),
             n: toNumber(data.n, 'n'),
-            wakeUpDormRate: toNumber(data.wakeUpDormRate, 'wakeUpDormRate')
+            wakeUpDormRate: toNumber(data.wakeUpDormRate, 'wakeUpDormRate'),
         }
     },
-
 
     // 开启所有水表
-    startAllMeters: async (): Promise<{ success: boolean; message: string }> => {
-        try {
-            const res = await iotDeviceApi.get('/simulator/meter/startAll') as any
-            console.log('========== startAllMeters response:', JSON.stringify(res))
-            const isSuccess = res?.code === '00000' || res?.code === '0' || res?.code === 'DEV_1002' || res?.code === '200' || res?.code === 'DEV_1001' || res?.code === 'MTR_4001'
-            console.log('========== startAllMeters isSuccess:', isSuccess, 'code:', res?.code)
-            return {
-                success: isSuccess,
-                message: res?.message || res?.msg || '水表开启成功'
-            }
-        } catch (error: any) {
-            console.error('开启水表失败:', error)
-            return {
-                success: false,
-                message: error?.message || '开启水表失败'
-            }
-        }
-    },
+    startAllMeters: () =>
+        executeDeviceCommand(
+            () => iotDeviceApi.get('/simulator/meter/startAll'),
+            '水表开启成功',
+            '开启水表失败'
+        ),
 
     // 停止所有水表上报
-    stopAllMeters: async (): Promise<{ success: boolean; message: string }> => {
-        try {
-            const res = await iotDeviceApi.get('/simulator/meter/endAll') as any
-            console.log('========== stopAllMeters response:', JSON.stringify(res))
-            const isSuccess = res?.code === '00000' || res?.code === '0' || res?.code === 'DEV_1002' || res?.code === '200' || res?.code === 'DEV_1001' || res?.code === 'MTR_4001'
-            console.log('========== stopAllMeters isSuccess:', isSuccess, 'code:', res?.code)
-            return {
-                success: isSuccess,
-                message: res?.message || res?.msg || res?.data || '水表停止成功'
-            }
-        } catch (error: any) {
-            console.error('停止水表失败:', error)
-            return {
-                success: false,
-                message: error?.message || '停止水表失败'
-            }
-        }
-    },
+    stopAllMeters: () =>
+        executeDeviceCommand(
+            () => iotDeviceApi.get('/simulator/meter/endAll'),
+            '水表停止成功',
+            '停止水表失败',
+            { fallbackDataAsMessage: true }
+        ),
 
     // 开启所有水质传感器
-    startAllSensors: async (): Promise<{ success: boolean; message: string }> => {
-        try {
-            const res = await iotDeviceApi.get('/simulator/quality/startAll') as any
-            console.log('========== startAllSensors response:', JSON.stringify(res))
-            const isSuccess = res?.code === '00000' || res?.code === '0' || res?.code === 'DEV_1002' || res?.code === '200' || res?.code === 'DEV_1001' || res?.code === 'MTR_4001'
-            console.log('========== startAllSensors isSuccess:', isSuccess, 'code:', res?.code)
-            return {
-                success: isSuccess,
-                message: res?.message || res?.msg || '传感器开启成功'
-            }
-        } catch (error: any) {
-            console.error('开启传感器失败:', error)
-            return {
-                success: false,
-                message: error?.message || '开启传感器失败'
-            }
-        }
-    },
+    startAllSensors: () =>
+        executeDeviceCommand(
+            () => iotDeviceApi.get('/simulator/quality/startAll'),
+            '传感器开启成功',
+            '开启传感器失败'
+        ),
 
     // 停止所有水质传感器
-    stopAllSensors: async (): Promise<{ success: boolean; message: string }> => {
-        try {
-            const res = await iotDeviceApi.get('/simulator/quality/stopAll') as any
-            console.log('========== stopAllSensors response:', JSON.stringify(res))
-            const isSuccess = res?.code === '00000' || res?.code === '0' || res?.code === 'DEV_1002' || res?.code === '200' || res?.code === 'DEV_1001' || res?.code === 'MTR_4001'
-            console.log('========== stopAllSensors isSuccess:', isSuccess, 'code:', res?.code)
-            return {
-                success: isSuccess,
-                message: res?.message || res?.msg || res?.data || '传感器停止成功'
-            }
-        } catch (error: any) {
-            console.error('停止传感器失败:', error)
-            return {
-                success: false,
-                message: error?.message || '停止传感器失败'
-            }
-        }
-    },
+    stopAllSensors: () =>
+        executeDeviceCommand(
+            () => iotDeviceApi.get('/simulator/quality/stopAll'),
+            '传感器停止成功',
+            '停止传感器失败',
+            { fallbackDataAsMessage: true }
+        ),
 
     // 水表下线
-    offlineMeters: async (deviceIds: string[] = []): Promise<{ success: boolean; message: string }> => {
-        try {
-            const res = await iotDeviceApi.post('/simulator/meter/offLine', {ids: deviceIds}) as any
-            return {
-                success: res?.code === '00000' || res?.code === '0' || res?.code === 'DEV_1002' || res?.code === 'DEV_1005' || res?.code === '200' || res?.code === 'DEV_1001' || res?.code === 'MTR_4001',
-                message: res?.message || res?.msg || '水表下线成功'
-            }
-        } catch (error: any) {
-            console.error('水表下线失败:', error)
-            return {
-                success: false,
-                message: error?.message || '水表下线失败'
-            }
-        }
-    },
+    offlineMeters: (deviceIds: string[] = []) =>
+        executeDeviceCommand(
+            () => iotDeviceApi.post('/simulator/meter/offLine', { ids: deviceIds }),
+            '水表下线成功',
+            '水表下线失败'
+        ),
 
     // 传感器下线
-    offlineSensors: async (deviceIds: string[] = []): Promise<{ success: boolean; message: string }> => {
-        try {
-            // 传感器下线用 POST /simulator/quality/stopAll
-            const res = await iotDeviceApi.post('/simulator/quality/stopAll', {ids: deviceIds}) as any
-            return {
-                success: res?.code === '00000' || res?.code === '0' || res?.code === 'DEV_1002' || res?.code === 'DEV_1005' || res?.code === '200' || res?.code === 'DEV_1001' || res?.code === 'MTR_4001',
-                message: res?.message || res?.msg || '传感器下线成功'
-            }
-        } catch (error: any) {
-            console.error('传感器下线失败:', error)
-            return {
-                success: false,
-                message: error?.message || '传感器下线失败'
-            }
-        }
-    },
+    offlineSensors: (deviceIds: string[] = []) =>
+        executeDeviceCommand(
+            () => iotDeviceApi.post('/simulator/quality/stopAll', { ids: deviceIds }),
+            '传感器下线成功',
+            '传感器下线失败'
+        ),
 
     // 批量开启水表
-    startMeters: async (deviceIds: string[]): Promise<{ success: boolean; message: string }> => {
-        try {
-            const res = await iotDeviceApi.post('/simulator/meter/startList', {ids: deviceIds}) as any
-            console.log('========== startMeters response:', JSON.stringify(res))
-            const isSuccess = res?.code === '00000' || res?.code === '0' || res?.code === 'DEV_1002' || res?.code === '200' || res?.code === 'DEV_1001' || res?.code === 'MTR_4001'
-            console.log('========== startMeters isSuccess:', isSuccess, 'code:', res?.code)
-            return {
-                success: isSuccess,
-                message: res?.message || res?.msg || '水表开启成功'
-            }
-        } catch (error: any) {
-            console.error('开启水表失败:', error)
-            return {
-                success: false,
-                message: error?.message || '开启水表失败'
-            }
-        }
-    },
+    startMeters: (deviceIds: string[]) =>
+        executeDeviceCommand(
+            () => iotDeviceApi.post('/simulator/meter/startList', { ids: deviceIds }),
+            '水表开启成功',
+            '开启水表失败'
+        ),
 
     // 批量停止水表
-    stopMeters: async (deviceIds: string[]): Promise<{ success: boolean; message: string }> => {
-        try {
-            const res = await iotDeviceApi.post('/simulator/meter/endList', {ids: deviceIds}) as any
-            return {
-                success: res?.code === '00000' || res?.code === '0' || res?.code === 'DEV_1002' || res?.code === '200' || res?.code === 'DEV_1001' || res?.code === 'MTR_4001',
-                message: res?.message || res?.msg || '水表停止成功'
-            }
-        } catch (error: any) {
-            console.error('停止水表失败:', error)
-            return {
-                success: false,
-                message: error?.message || '停止水表失败'
-            }
-        }
-    },
+    stopMeters: (deviceIds: string[]) =>
+        executeDeviceCommand(
+            () => iotDeviceApi.post('/simulator/meter/endList', { ids: deviceIds }),
+            '水表停止成功',
+            '停止水表失败'
+        ),
 
     // 批量开启传感器
-    startSensors: async (deviceIds: string[]): Promise<{ success: boolean; message: string }> => {
-        try {
-            const res = await iotDeviceApi.post('/simulator/quality/startList', {ids: deviceIds}) as any
-            return {
-                success: res?.code === '00000' || res?.code === '0' || res?.code === 'DEV_1002' || res?.code === '200' || res?.code === 'DEV_1001' || res?.code === 'MTR_4001',
-                message: res?.message || res?.msg || '传感器开启成功'
-            }
-        } catch (error: any) {
-            console.error('开启传感器失败:', error)
-            return {
-                success: false,
-                message: error?.message || '开启传感器失败'
-            }
-        }
-    },
+    startSensors: (deviceIds: string[]) =>
+        executeDeviceCommand(
+            () => iotDeviceApi.post('/simulator/quality/startList', { ids: deviceIds }),
+            '传感器开启成功',
+            '开启传感器失败'
+        ),
 
     // 批量停止传感器
-    stopSensors: async (deviceIds: string[]): Promise<{ success: boolean; message: string }> => {
-        try {
-            const res = await iotDeviceApi.post('/simulator/quality/stopList', {ids: deviceIds}) as any
-            return {
-                success: res?.code === '00000' || res?.code === '0' || res?.code === 'DEV_1002' || res?.code === '200' || res?.code === 'DEV_1001' || res?.code === 'MTR_4001',
-                message: res?.message || res?.msg || '传感器停止成功'
-            }
-        } catch (error: any) {
-            console.error('停止传感器失败:', error)
-            return {
-                success: false,
-                message: error?.message || '停止传感器失败'
-            }
-        }
-    },
+    stopSensors: (deviceIds: string[]) =>
+        executeDeviceCommand(
+            () => iotDeviceApi.post('/simulator/quality/stopList', { ids: deviceIds }),
+            '传感器停止成功',
+            '停止传感器失败'
+        ),
 
     // 开启所有阀门
-    openAllValves: async (): Promise<{ success: boolean; message: string }> => {
-        try {
-            const res = await iotDeviceApi.get('/simulator/meter/openAllValues') as any
-            return {
-                success: res?.code === '00000' || res?.code === '0' || res?.code === 'DEV_1002' || res?.code === '200' || res?.code === 'DEV_1001' || res?.code === 'MTR_4001',
-                message: res?.message || res?.msg || '阀门开启成功'
-            }
-        } catch (error: any) {
-            console.error('开启阀门失败:', error)
-            return {
-                success: false,
-                message: error?.message || '开启阀门失败'
-            }
-        }
-    },
+    openAllValves: () =>
+        executeDeviceCommand(
+            () => iotDeviceApi.get('/simulator/meter/openAllValues'),
+            '阀门开启成功',
+            '开启阀门失败'
+        ),
 
     // 关闭所有阀门
-    closeAllValves: async (): Promise<{ success: boolean; message: string }> => {
-        try {
-            const res = await iotDeviceApi.get('/simulator/meter/closeAllValues') as any
-            return {
-                success: res?.code === '00000' || res?.code === '0' || res?.code === 'DEV_1002' || res?.code === '200' || res?.code === 'DEV_1001' || res?.code === 'MTR_4001',
-                message: res?.message || res?.msg || '阀门关闭成功'
-            }
-        } catch (error: any) {
-            console.error('关闭阀门失败:', error)
-            return {
-                success: false,
-                message: error?.message || '关闭阀门失败'
-            }
-        }
-    },
+    closeAllValves: () =>
+        executeDeviceCommand(
+            () => iotDeviceApi.get('/simulator/meter/closeAllValues'),
+            '阀门关闭成功',
+            '关闭阀门失败'
+        ),
 
     // 获取当前模拟模式
     getSimulatorMode: async (): Promise<string> => {
         try {
-            const res = await iotDeviceApi.get('/device/getMode') as any
-            console.log('========== getSimulatorMode response:', JSON.stringify(res))
-            // 返回 mode 字段，可能是 'normal', 'leaking', 'burstPipe', 'shows'
+            const res = (await iotDeviceApi.get('/device/getMode')) as ApiResult<string>
             return res?.data || res?.mode || 'normal'
         } catch (error) {
             console.error('获取模式失败:', error)
@@ -1008,27 +856,13 @@ export const iotApi = {
     },
 
     // 改变模拟模式
-    changeSimulatorMode: async (mode: 'normal' | 'leaking' | 'burstPipe' | 'shows'): Promise<{
-        success: boolean;
-        message: string
-    }> => {
-        try {
-            const res = await iotDeviceApi.get('/device/changeModel', {params: {mode}}) as any
-            console.log('========== changeSimulatorMode response:', JSON.stringify(res))
-            const isSuccess = res?.code === '00000' || res?.code === '0' || res?.code === 'DEV_1002' || res?.code === '200' || res?.code === 'DEV_1001' || res?.code === 'MTR_4001'
-            console.log('========== changeSimulatorMode isSuccess:', isSuccess, 'code:', res?.code)
-            return {
-                success: isSuccess,
-                message: res?.message || res?.msg || res?.data || '模式切换成功'
-            }
-        } catch (error: any) {
-            console.error('切换模式失败:', error)
-            return {
-                success: false,
-                message: error?.message || '切换模式失败'
-            }
-        }
-    },
+    changeSimulatorMode: (mode: 'normal' | 'leaking' | 'burstPipe' | 'shows') =>
+        executeDeviceCommand(
+            () => iotDeviceApi.get('/device/changeModel', { params: { mode } }),
+            '模式切换成功',
+            '切换模式失败',
+            { fallbackDataAsMessage: true }
+        ),
 
     // 获取楼宇配置
     getBuildingConfig: async (): Promise<{
@@ -1115,10 +949,10 @@ export const iotApi = {
 
     // 获取某区域在校园中的用水占比
     getUsageRateInCampus: async (region: number, campus: number): Promise<number> => {
-        const res = await iotDataApi.get<number>('/Data/getUsageRateInCampus', {
+        const res = await iotDataApi.get<unknown>('/Data/getUsageRateInCampus', {
             params: { region, campus }
         })
-        return res?.data ?? res ?? 0
+        return normalizeUsage(res)
     },
 
     // 获取用水波动指数

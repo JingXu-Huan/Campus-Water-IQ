@@ -1,252 +1,207 @@
 import { useState } from 'react'
-import { useAuthStore } from '@/store/authStore'
-import { Droplets, Menu, X, HelpCircle, MessageCircle, Mail, Phone, ChevronDown, ChevronRight, Search } from 'lucide-react'
-import NavigationMenu from '@/components/NavigationMenu'
+import { Card, Input, Collapse, Empty, Space, Typography } from 'antd'
+import {
+  QuestionCircleOutlined,
+  PhoneOutlined,
+  MailOutlined,
+  CustomerServiceOutlined,
+  SearchOutlined,
+} from '@ant-design/icons'
+import AppLayout from '@/components/AppLayout'
+import { PALETTE } from '@/theme/themeConfig'
 
-// 常见问题数据
-const faqs = [
+const { Paragraph } = Typography
+
+const FAQS = [
   {
     category: '账号问题',
     questions: [
       {
         question: '如何登录系统？',
-        answer: '在登录页面输入用户名和密码，点击登录按钮即可进入系统。如果忘记密码，可以通过注册页面找回或联系管理员重置。'
+        answer:
+          '在登录页面选择密码、邮箱验证码或手机登录方式，完成身份校验即可进入系统。如果忘记密码，请联系管理员重置。',
       },
       {
         question: '如何修改个人头像？',
-        answer: '登录后点击右上角头像，选择"个人中心"，在弹出的对话框中可以上传和更换头像。'
+        answer: '点击左下角用户栏打开“个人中心”，点击头像右下角相机图标即可上传并更换头像。',
       },
       {
         question: '如何修改登录密码？',
-        answer: '进入个人中心，点击"密码"标签页，输入当前密码和新密码后保存即可。'
-      }
-    ]
+        answer: '进入“个人中心”并切换到“修改密码”标签页，输入当前密码与新密码后保存即可。',
+      },
+    ],
   },
   {
     category: '校区管理',
     questions: [
       {
         question: '如何切换校区？',
-        answer: '在左侧边栏底部点击校区名称即可切换。当前选中的校区会高亮显示。'
+        answer: '在左侧边栏“切换校区”列表中点击对应校区即可切换，当前选中校区会高亮显示。',
       },
       {
         question: '各校区有什么区别？',
-        answer: '系统目前管理三个校区：花园校区、龙子湖校区和江淮校区。每个校区的设备和水表数据是独立统计的。'
-      }
-    ]
+        answer:
+          '系统管理花园校区、龙子湖校区与江淮校区，三个校区的设备拓扑、用水统计与告警记录均独立核算。',
+      },
+    ],
   },
   {
     category: '设备管理',
     questions: [
       {
         question: '设备离线了怎么办？',
-        answer: '设备离线可能是网络问题或设备故障。请检查设备电源和网络连接，如果问题持续存在，请联系维修人员处理。'
+        answer: '设备离线可能是网络波动或设备异常。请排查供电与网关连接，必要时在“报修管理”中登记工单。',
       },
       {
-        question: '如何查看设备状态？',
-        answer: '在"实时监测"页面可以查看所有设备的在线状态、水压、流量等实时数据。'
+        question: '如何查看设备实时状态？',
+        answer: '在“实时监测”页面选择对应校区和楼宇，即可查看各楼层与房间的流量、水压、水温及水质数据。',
       },
       {
         question: '水表数据异常如何处理？',
-        answer: '如果在"最近告警"中看到水表异常信息，请及时检查对应的设备，确认是否存在漏水或其他问题。'
-      }
-    ]
+        answer: '在仪表盘“最近告警”中确认异常设备编码与描述，并核查是否存在漏水或传感器漂移。',
+      },
+    ],
   },
   {
     category: '数据报表',
     questions: [
       {
         question: '用水量数据从哪里来？',
-        answer: '用水量数据来自各校区安装的智能水表，系统每日自动采集并汇总各设备用水数据。'
+        answer: '数据来自各校区部署的智能水表与水质传感器，通过物联网关采集并写入时序数据库。',
       },
       {
         question: '如何导出用水报表？',
-        answer: '在"数据报表"页面可以选择时间范围和校区，系统会生成相应的用水报表供下载。'
-      }
-    ]
+        answer: '在“数据报表”页面搜索或选择设备编码，点击“导出 Excel 数据报表”即可下载原始记录。',
+      },
+    ],
   },
   {
     category: '报修管理',
     questions: [
       {
         question: '如何提交报修？',
-        answer: '进入"报修管理"页面，点击"我要报修"按钮，填写故障描述和联系方式后提交即可。'
+        answer: '进入“报修管理”页面，点击右上角“添加报修”按钮，填写设备编号、故障描述和严重程度后提交。',
       },
       {
-        question: '报修进度如何查询？',
-        answer: '在"报修管理"页面的"我的报修"中可以查看所有报修记录的处理进度。'
-      }
-    ]
-  }
+        question: '报修状态如何流转？',
+        answer: '运维人员可在工单列表中点击“修改状态”，按草稿、已确认、处理中、已完成进行流转。',
+      },
+    ],
+  },
 ]
 
-// 联系方式数据
-const contacts = [
-  { icon: Phone, title: '服务热线', content: '400-888-8888', desc: '工作日 8:00-18:00' },
-  { icon: Mail, title: '邮箱', content: 'support@water-campus.edu.cn', desc: '24小时内回复' },
-  { icon: MessageCircle, title: '在线客服', content: '点击在线咨询', desc: '工作日 9:00-17:00' }
+const CONTACTS = [
+  { icon: <PhoneOutlined />, title: '服务热线', content: '400-888-8888', desc: '工作日 8:00 - 18:00' },
+  {
+    icon: <MailOutlined />,
+    title: '技术支持邮箱',
+    content: 'support@water-campus.edu.cn',
+    desc: '24 小时内响应',
+  },
+  {
+    icon: <CustomerServiceOutlined />,
+    title: '运维值班台',
+    content: '后勤水电运维中心',
+    desc: '工作日 9:00 - 17:00',
+  },
 ]
 
 export default function Help() {
-  const { nickname } = useAuthStore()
-  const [sidebarOpen, setSidebarOpen] = useState(true)
   const [searchKeyword, setSearchKeyword] = useState('')
-  const [expandedCategory, setExpandedCategory] = useState<string>('账号问题')
-  const [expandedQuestion, setExpandedQuestion] = useState<string>('')
 
-  // 过滤搜索结果
-  const filteredFaqs = searchKeyword 
-    ? faqs.map(cat => ({
+  const filteredFaqs = searchKeyword.trim()
+    ? FAQS.map((cat) => ({
         ...cat,
-        questions: cat.questions.filter(q => 
-          q.question.includes(searchKeyword) || q.answer.includes(searchKeyword)
-        )
-      })).filter(cat => cat.questions.length > 0)
-    : faqs
+        questions: cat.questions.filter(
+          (q) =>
+            q.question.toLowerCase().includes(searchKeyword.toLowerCase()) ||
+            q.answer.toLowerCase().includes(searchKeyword.toLowerCase())
+        ),
+      })).filter((cat) => cat.questions.length > 0)
+    : FAQS
 
   return (
-    <div className="app-shell h-screen bg-gradient-to-br from-slate-50 to-blue-50 flex overflow-hidden">
-      {/* 侧边栏 */}
-      <aside className={`app-sidebar ${sidebarOpen ? 'w-64' : 'w-20'} bg-gradient-to-b from-primary-600 to-primary-800 shadow-xl transition-all duration-300 flex flex-col h-screen`}>
-        <div className="p-4 border-b border-white/10">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center justify-center w-10 h-10 bg-white/20 backdrop-blur-sm rounded-xl flex-shrink-0">
-              <Droplets className="w-6 h-6 text-white" />
+    <AppLayout>
+      <div className="max-w-4xl mx-auto space-y-5">
+        <Card variant="outlined" className="soft-card rounded-2xl">
+          <Space className="mb-4">
+            <QuestionCircleOutlined style={{ fontSize: 22, color: PALETTE.brand }} />
+            <div>
+              <h3 className="text-lg font-semibold text-slate-800">常见问题与使用指南</h3>
+              <p className="text-xs text-slate-500">输入关键词快速检索操作说明</p>
             </div>
-            {sidebarOpen && (
-              <h1 className="text-lg font-bold text-white">水务平台</h1>
-            )}
-          </div>
-        </div>
+          </Space>
+          <Input
+            size="large"
+            allowClear
+            prefix={<SearchOutlined className="text-slate-400" />}
+            placeholder="搜索问题关键词，例如：报修、离线、导出..."
+            value={searchKeyword}
+            onChange={(e) => setSearchKeyword(e.target.value)}
+          />
+        </Card>
 
-        <nav className="flex-1 p-2 overflow-y-auto">
-          <NavigationMenu collapsed={!sidebarOpen}/>
-        </nav>
-
-        <div className="p-2 border-t border-white/10 flex-shrink-0">
-          <div className="flex items-center gap-3 px-4 py-3 rounded-xl hover:bg-white/10 transition-all cursor-pointer">
-            {sidebarOpen && (
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium text-white truncate">
-                  {nickname || '用户'}
-                </p>
-              </div>
-            )}
-          </div>
-        </div>
-      </aside>
-
-      {/* 主内容区 */}
-      <div className="flex-1 flex flex-col overflow-hidden">
-        {/* 顶部导航 */}
-        <header className="app-header bg-gradient-to-r from-primary-600 to-primary-800 shadow-lg">
-          <div className="px-6 py-4 flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <button
-                onClick={() => setSidebarOpen(!sidebarOpen)}
-                className="p-2 text-white/80 hover:text-white hover:bg-white/10 rounded-xl transition-all"
+        {filteredFaqs.length === 0 ? (
+          <Card variant="outlined" className="soft-card rounded-2xl">
+            <Empty description="未找到匹配的帮助条目" />
+          </Card>
+        ) : (
+          <div className="space-y-4">
+            {filteredFaqs.map((category) => (
+              <Card
+                key={category.category}
+                variant="outlined"
+                title={<span className="text-sm font-semibold text-slate-700">{category.category}</span>}
+                className="soft-card rounded-2xl"
+                styles={{ body: { padding: 0 } }}
               >
-                {sidebarOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-              </button>
-              <h2 className="text-xl font-bold text-white">帮助中心</h2>
-            </div>
-          </div>
-        </header>
-
-        {/* 内容区 */}
-        <main className="flex-1 p-6 overflow-y-auto">
-          <div className="max-w-4xl mx-auto">
-            {/* 搜索框 */}
-            <div className="glass-card rounded-2xl p-6 mb-6">
-              <div className="flex items-center gap-3 mb-4">
-                <HelpCircle className="w-6 h-6 text-primary-600" />
-                <h2 className="text-xl font-bold text-gray-900">常见问题</h2>
-              </div>
-              <div className="relative">
-                <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
-                <input
-                  type="text"
-                  placeholder="搜索问题..."
-                  value={searchKeyword}
-                  onChange={(e) => setSearchKeyword(e.target.value)}
-                  className="w-full pl-12 pr-4 py-3 border border-gray-200 rounded-xl focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none"
+                <Collapse
+                  ghost
+                  accordion
+                  items={category.questions.map((item, idx) => ({
+                    key: `${category.category}-${idx}`,
+                    label: <span className="font-medium text-slate-700">{item.question}</span>,
+                    children: (
+                      <Paragraph className="!mb-0 text-sm text-slate-600 leading-relaxed">
+                        {item.answer}
+                      </Paragraph>
+                    ),
+                  }))}
                 />
-              </div>
-            </div>
-
-            {/* FAQ 列表 */}
-            <div className="space-y-4 mb-6">
-              {filteredFaqs.map((category) => (
-                <div key={category.category} className="glass-card rounded-2xl overflow-hidden">
-                  <button
-                    onClick={() => setExpandedCategory(
-                      expandedCategory === category.category ? '' : category.category
-                    )}
-                    className="w-full flex items-center justify-between p-5 hover:bg-gray-50 transition-colors"
-                  >
-                    <span className="font-semibold text-gray-900">{category.category}</span>
-                    {expandedCategory === category.category ? (
-                      <ChevronDown className="w-5 h-5 text-gray-400" />
-                    ) : (
-                      <ChevronRight className="w-5 h-5 text-gray-400" />
-                    )}
-                  </button>
-                  
-                  {expandedCategory === category.category && (
-                    <div className="border-t border-gray-100">
-                      {category.questions.map((item, idx) => (
-                        <div key={idx} className={idx !== 0 ? 'border-t border-gray-100' : ''}>
-                          <button
-                            onClick={() => setExpandedQuestion(
-                              expandedQuestion === `${category.category}-${idx}` ? '' : `${category.category}-${idx}`
-                            )}
-                            className="w-full flex items-center justify-between p-4 hover:bg-gray-50 transition-colors text-left"
-                          >
-                            <span className="text-gray-700 font-medium">{item.question}</span>
-                            {expandedQuestion === `${category.category}-${idx}` ? (
-                              <ChevronDown className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                            ) : (
-                              <ChevronRight className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                            )}
-                          </button>
-                          {expandedQuestion === `${category.category}-${idx}` && (
-                            <div className="px-4 pb-4 text-gray-600 text-sm leading-relaxed">
-                              {item.answer}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            {/* 联系方式 */}
-            <div className="glass-card rounded-2xl p-6">
-              <div className="flex items-center gap-3 mb-4">
-                <MessageCircle className="w-6 h-6 text-primary-600" />
-                <h2 className="text-xl font-bold text-gray-900">联系我们</h2>
-              </div>
-              <p className="text-gray-600 mb-4">如果您没有找到需要的答案，可以通过以下方式联系我们：</p>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {contacts.map((contact, idx) => (
-                  <div key={idx} className="flex items-start gap-3 p-4 bg-gray-50 rounded-xl">
-                    <div className="p-2 bg-primary-100 rounded-lg">
-                      <contact.icon className="w-5 h-5 text-primary-600" />
-                    </div>
-                    <div>
-                      <p className="font-medium text-gray-900">{contact.title}</p>
-                      <p className="text-sm text-primary-600">{contact.content}</p>
-                      <p className="text-xs text-gray-500 mt-1">{contact.desc}</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
+              </Card>
+            ))}
           </div>
-        </main>
+        )}
+
+        <Card
+          variant="outlined"
+          title={<span className="text-base font-semibold text-slate-800">联系运维支持</span>}
+          className="soft-card rounded-2xl"
+        >
+          <p className="text-xs text-slate-500 mb-4">
+            如在排查过程中仍遇到问题，可通过以下方式联系校园水务技术团队：
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {CONTACTS.map((contact) => (
+              <div
+                key={contact.title}
+                className="flex items-start gap-3 p-4 rounded-xl bg-slate-50/80 border border-slate-200/70"
+              >
+                <div className="w-9 h-9 rounded-lg bg-primary-50 text-primary-500 flex items-center justify-center flex-shrink-0">
+                  {contact.icon}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-slate-800">{contact.title}</div>
+                  <div className="text-xs text-primary-600 font-medium mt-0.5 truncate">
+                    {contact.content}
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-1">{contact.desc}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
       </div>
-    </div>
+    </AppLayout>
   )
 }

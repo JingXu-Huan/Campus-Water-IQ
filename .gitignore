@@ -9,6 +9,14 @@ target/
 .idea/jarRepositories.xml
 .idea/compiler.xml
 .idea/libraries/
+.idea/workspace.xml
+.idea/shelf/
+.idea/dataSources/
+.idea/dataSources.local.xml
+.idea/httpRequests/
+.idea/copilot.data.migration.ask2agent.xml
+.idea/ApifoxUploaderProjectSetting.xml
+frontend/.idea/
 *.iws
 *.iml
 *.ipr
@@ -17,6 +25,12 @@ target/
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/
+frontend/coverage/
+frontend/.eslintcache
+frontend/vite.config.js
+frontend/vite.config.d.ts
+*.tsbuildinfo
+*.local
 *.log
 
 ### Eclipse ###

@@ -1,18 +1,5 @@
 import axios from 'axios'
-
-// 提取 token 的辅助函数
-const getToken = () => {
-  try {
-    const authData = localStorage.getItem('auth-storage')
-    if (authData) {
-      const parsed = JSON.parse(authData)
-      return parsed.state?.token || parsed.token || null
-    }
-  } catch (e) {
-    console.error('Failed to parse auth token:', e)
-  }
-  return null
-}
+import { getAuthToken } from './client'
 
 const api = axios.create({
   baseURL: '/api',
@@ -24,7 +11,7 @@ const api = axios.create({
 
 api.interceptors.request.use(
   (config) => {
-    const token = getToken()
+    const token = getAuthToken()
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
     }
@@ -36,7 +23,6 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => {
     const data = response.data
-    // 检查业务响应是否成功
     if (data.code && data.code !== '00000' && data.code !== '200') {
       return Promise.reject(new Error(data.message || '请求失败'))
     }
@@ -48,10 +34,8 @@ api.interceptors.response.use(
   }
 )
 
-// 报修单状态
 export type RepairStatus = 'DRAFT' | 'CONFIRMED' | 'PROCESSING' | 'DONE' | 'CANCELLED'
 
-// 报修单详情
 export interface RepairOrder {
   id: string
   deviceCode: string
@@ -65,25 +49,22 @@ export interface RepairOrder {
   updatedAt: string
 }
 
-// 状态标签颜色映射
-export const statusColors: Record<RepairStatus, { bg: string; text: string }> = {
-  DRAFT: { bg: 'bg-gray-100', text: 'text-gray-600' },
-  CONFIRMED: { bg: 'bg-blue-100', text: 'text-blue-600' },
-  PROCESSING: { bg: 'bg-yellow-100', text: 'text-yellow-600' },
-  DONE: { bg: 'bg-green-100', text: 'text-green-600' },
-  CANCELLED: { bg: 'bg-red-100', text: 'text-red-600' },
+export const statusColors: Record<RepairStatus, { bg: string; text: string; antColor: string }> = {
+  DRAFT: { bg: 'bg-slate-100', text: 'text-slate-600', antColor: 'default' },
+  CONFIRMED: { bg: 'bg-sky-50', text: 'text-sky-700', antColor: 'processing' },
+  PROCESSING: { bg: 'bg-amber-50', text: 'text-amber-700', antColor: 'warning' },
+  DONE: { bg: 'bg-emerald-50', text: 'text-emerald-700', antColor: 'success' },
+  CANCELLED: { bg: 'bg-rose-50', text: 'text-rose-700', antColor: 'error' },
 }
 
-// 状态中文映射
 export const statusLabels: Record<RepairStatus, string> = {
   DRAFT: '草稿',
   CONFIRMED: '已确认',
-  PROCESSING: '待确认',
+  PROCESSING: '处理中',
   DONE: '已完成',
   CANCELLED: '已取消',
 }
 
-// 严重程度标签
 export const severityLabels: Record<number, string> = {
   1: '轻微',
   2: '一般',
@@ -91,11 +72,11 @@ export const severityLabels: Record<number, string> = {
   4: '紧急',
 }
 
-export const severityColors: Record<number, { bg: string; text: string }> = {
-  1: { bg: 'bg-green-100', text: 'text-green-600' },
-  2: { bg: 'bg-yellow-100', text: 'text-yellow-600' },
-  3: { bg: 'bg-orange-100', text: 'text-orange-600' },
-  4: { bg: 'bg-red-100', text: 'text-red-600' },
+export const severityColors: Record<number, { bg: string; text: string; antColor: string }> = {
+  1: { bg: 'bg-emerald-50', text: 'text-emerald-700', antColor: 'success' },
+  2: { bg: 'bg-sky-50', text: 'text-sky-700', antColor: 'blue' },
+  3: { bg: 'bg-amber-50', text: 'text-amber-700', antColor: 'warning' },
+  4: { bg: 'bg-rose-50', text: 'text-rose-700', antColor: 'error' },
 }
 
 export interface UserReportDTO {
@@ -107,38 +88,43 @@ export interface UserReportDTO {
   status?: RepairStatus
 }
 
+export interface CampusWarning {
+  id: string
+  deviceCode: string
+  eventDesc: string
+  eventLevel: string
+  deviceType: string
+  eventTime: string
+}
+
 export const repairApi = {
-  // 用户上报设备异常报修单
   report: (data: UserReportDTO) =>
     api.post<{ code: string; data: boolean }>('/user-report/report', data),
 
-  // 按状态查询报修单
-  getByStatus: (status: RepairStatus, pageNum = 1, pageSize = 10) => 
+  getByStatus: (status: RepairStatus, pageNum = 1, pageSize = 10) =>
     api.get<{ code: string; data: RepairOrder[] }>('/operations/listByStatus', {
-      params: { status, pageNum, pageSize }
+      params: { status, pageNum, pageSize },
     }),
 
-  // 修改报修单状态
   changeStatus: (status: RepairStatus, deviceReservationId: string) =>
     api.get<{ code: string; data: boolean }>('/operations/changeStatus', {
-      params: { status, deviceReservationId }
+      params: { status, deviceReservationId },
     }),
 
-  // 查询未解决的报修单数量
-  getUnclosedCount: () => 
+  getUnclosedCount: () =>
     api.get<{ code: string; data: number }>('/operations/getAllUnClosedNums'),
 
-  // 获取校园告警列表
-  getCampusWarnings: async (campus: number): Promise<any[]> => {
+  getCampusWarnings: async (campus: number): Promise<CampusWarning[]> => {
     try {
-        const res = await api.get<any[]>('/operations/getCampusWarings', {
-            params: { campus }
-        })
-        return res?.data ?? res ?? []
+      const res = await api.get<{ data?: CampusWarning[] }>('/operations/getCampusWarings', {
+        params: { campus },
+      })
+      return (res as unknown as { data?: CampusWarning[] })?.data ?? (res as unknown as CampusWarning[]) ?? []
     } catch (error) {
-        console.error('获取校园告警失败:', error)
-        return []
+      console.error('获取校园告警失败:', error)
+      return []
     }
+  },
 }
-}
+
 export default repairApi

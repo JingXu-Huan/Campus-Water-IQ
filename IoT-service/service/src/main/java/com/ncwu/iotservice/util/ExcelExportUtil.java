@@ -1,5 +1,6 @@
 package com.ncwu.iotservice.util;
 
+import com.ncwu.common.constant.HeaderConstants;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.http.HttpHeaders;
@@ -75,10 +76,10 @@ public class ExcelExportUtil {
                             ".xlsx";
             
             HttpHeaders headers1 = new HttpHeaders();
-            headers1.setContentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+            headers1.setContentType(MediaType.parseMediaType(HeaderConstants.APPLICATION_XLSX));
             // 使用RFC 2231标准编码文件名，兼容性更好
             String encodedFileName = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
-            headers1.add("Content-Disposition", "attachment; filename*=UTF-8''" + encodedFileName);
+            headers1.add(HeaderConstants.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + encodedFileName);
             headers1.setContentLength(outputStream.size());
             
             return ResponseEntity.ok()

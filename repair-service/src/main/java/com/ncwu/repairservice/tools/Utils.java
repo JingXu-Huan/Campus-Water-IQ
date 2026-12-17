@@ -1,5 +1,6 @@
 package com.ncwu.repairservice.tools;
 
+import com.ncwu.common.constant.RedisKeyConstants;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import java.util.Collection;
 
@@ -11,8 +12,8 @@ import java.util.Collection;
 public class Utils {
     public static boolean isUnValidDeviceId(Collection<String> deviceCode, StringRedisTemplate redisTemplate) {
         return !deviceCode.stream().allMatch(code ->
-                Boolean.TRUE.equals(redisTemplate.opsForSet().isMember("device:meter", code)) ||
-                        Boolean.TRUE.equals(redisTemplate.opsForSet().isMember("device:sensor", code))
+                Boolean.TRUE.equals(redisTemplate.opsForSet().isMember(RedisKeyConstants.DEVICE_METER, code)) ||
+                        Boolean.TRUE.equals(redisTemplate.opsForSet().isMember(RedisKeyConstants.DEVICE_SENSOR, code))
         );
     }
 }

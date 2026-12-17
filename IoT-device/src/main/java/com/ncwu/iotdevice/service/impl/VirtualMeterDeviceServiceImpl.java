@@ -7,7 +7,10 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.ncwu.common.apis.iot_device.IotDeviceApi;
+import com.ncwu.common.constant.MqTopicConstants;
+import com.ncwu.common.constant.RedisKeyConstants;
 import com.ncwu.common.domain.vo.Result;
+import com.ncwu.common.enums.CampusEnum;
 import com.ncwu.common.enums.ErrorCode;
 import com.ncwu.common.enums.SuccessCode;
 import com.ncwu.iotdevice.AOP.annotation.InitLuaScript;
@@ -57,6 +60,37 @@ import static com.ncwu.iotdevice.utils.Utils.*;
 public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, VirtualDevice>
         implements VirtualMeterDeviceService, com.ncwu.common.apis.iot_device.VirtualMeterDeviceService, IotDeviceApi {
 
+    private static final int MIN_SCHEDULER_POOL_SIZE = 5;
+    private static final int DEVICES_PER_SCHEDULER_THREAD = 70;
+    private static final long LOCAL_CACHE_MAX_SIZE = 10_000L;
+    private static final long LOCAL_CACHE_EXPIRE_MINUTES = 5L;
+    private static final int WORKER_CORE_POOL_SIZE = 10;
+    private static final int WORKER_MAX_POOL_SIZE = 15;
+    private static final int WORKER_KEEP_ALIVE_SECONDS = 60;
+    private static final int WORKER_QUEUE_CAPACITY = 1000;
+    private static final int MARK_ONLINE_CORE_POOL = 5;
+    private static final int MARK_ONLINE_MAX_POOL = 10;
+    private static final int MARK_ONLINE_KEEP_ALIVE_SECONDS = 60;
+    private static final int MARK_ONLINE_QUEUE_CAPACITY = 1000;
+    private static final int STATUS_CACHE_SCAN_BATCH = 100;
+    private static final int STATUS_CACHE_BASE_TTL_SECONDS = 180;
+    private static final int STATUS_CACHE_JITTER_BOUND = 121;
+    private static final int DB_SAVE_BATCH_SIZE = 2000;
+    private static final int MILLIS_PER_SECOND = 1000;
+    private static final int SECONDS_PER_HOUR = 3600;
+    private static final int SECONDS_PER_DAY = 86_400;
+    private static final int PEAK_TEMP_HOUR = 14;
+    private static final int SEASON_SPRING = 1;
+    private static final int SEASON_SUMMER = 2;
+    private static final int SEASON_AUTUMN = 3;
+    private static final int DORMITORY_ACTIVE_REPORT_QUOTA = 30;
+    private static final int EXPERIMENT_ACTIVE_REPORT_QUOTA = 60;
+    private static final String FLAG_ENABLED = "1";
+    private static final String FLAG_DISABLED = "0";
+    private static final String NOT_STARTED_HEARTBEAT = "-1";
+    private static final String SN_PREFIX = "JX";
+    private static final int SN_UUID_LENGTH = 18;
+
     /**
      * 设备总数
      */
@@ -68,7 +102,7 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
     /**
      * Redis中设备状态的键前缀
      */
-    final String deviceStatusPrefix = "cache:device:status:";
+    final String deviceStatusPrefix = RedisKeyConstants.CACHE_DEVICE_STATUS_PREFIX;
 
     /**
      * 调度器，用于管理定时任务
@@ -119,13 +153,13 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
         // 经压测验证，约 70 台虚拟设备对应 1 个调度线程即可满足精度与吞吐
         // 取 max 防止入参为 0 发生异常
         scheduler = Executors.newScheduledThreadPool(
-                Math.max(5, (int) (this.count() / 70)),
+                Math.max(MIN_SCHEDULER_POOL_SIZE, (int) (this.count() / DEVICES_PER_SCHEDULER_THREAD)),
                 Thread.ofVirtual().factory()
         );
         //初始化Caffeine本地缓存，最大容量10000，写入后5分钟过期
         cache = Caffeine.newBuilder()
-                .maximumSize(10_000)
-                .expireAfterWrite(5, TimeUnit.MINUTES)
+                .maximumSize(LOCAL_CACHE_MAX_SIZE)
+                .expireAfterWrite(LOCAL_CACHE_EXPIRE_MINUTES, TimeUnit.MINUTES)
                 .build();
     }
 
@@ -134,9 +168,10 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
      */
     private static final Random RANDOM = new Random();
     /**
-     * 线程池，用于执行异步任务，核心线程10，最大15，队列容量60，线程空闲时间60秒
+     * 线程池，用于执行异步任务
      */
-    final ExecutorService pool = getExecutorPools("iot-device", 10, 15, 60, 1000);
+    final ExecutorService pool = getExecutorPools("iot-device",
+            WORKER_CORE_POOL_SIZE, WORKER_MAX_POOL_SIZE, WORKER_KEEP_ALIVE_SECONDS, WORKER_QUEUE_CAPACITY);
     /**
      * 存储每个设备的调度句柄，用于精准停止模拟
      */
@@ -194,7 +229,7 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
         }
 
         // 从Redis获取所有水表设备ID
-        Set<String> readiedIds = redisTemplate.opsForSet().members("device:meter");
+        Set<String> readiedIds = redisTemplate.opsForSet().members(RedisKeyConstants.DEVICE_METER);
 
         // 检查模拟器状态：如果所有设备都已运行，返回错误
         if (readiedIds != null && runningDevices.size() == readiedIds.size()) {
@@ -213,8 +248,7 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
             this.lambdaUpdate().in(VirtualDevice::getDeviceCode, readiedIds)
                     .set(VirtualDevice::getIsRunning, true).update();
             // 使用Lua脚本批量更新Redis在线设备映射，提高性能
-            String hashKey = "OnLineMap";
-            redisTemplate.execute(Lua_script, List.of(hashKey), "-1");
+            redisTemplate.execute(Lua_script, List.of(RedisKeyConstants.ONLINE_MAP), NOT_STARTED_HEARTBEAT);
 
             // 为每个设备启动独立的数据上报和心跳任务
             runningDevices.forEach(this::scheduleNextReport);
@@ -222,11 +256,11 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
             log.info("成功开启 {} 台设备的模拟数据流", readiedIds.size());
 
             // 设置设备可检查状态标志
-            redisTemplate.opsForValue().set("MeterChecked", "1");
+            redisTemplate.opsForValue().set(RedisKeyConstants.SIM_METER_CHECKED, FLAG_ENABLED);
 
             // 清理相关缓存，确保数据一致性
             cache.invalidateAll();  // 清空本地缓存
-            redisScanDel(deviceStatusPrefix + "*", 100, redisTemplate);  // 删除Redis设备状态缓存
+            redisScanDel(deviceStatusPrefix + "*", STATUS_CACHE_SCAN_BATCH, redisTemplate);  // 删除Redis设备状态缓存
 
             return Result.ok("成功开启" + (readiedIds.size() - alreadyRunning) + "台设备");
         }
@@ -264,7 +298,7 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
             // 更新Redis在线设备映射，记录上线时间
             String now = String.valueOf(System.currentTimeMillis());
             ids.forEach(id -> redisTemplate.opsForHash()
-                    .put("OnLineMap", id, now));
+                    .put(RedisKeyConstants.ONLINE_MAP, id, now));
 
             // 为每个设备启动心跳任务
             ids.forEach(this::startHeartbeat);
@@ -304,7 +338,7 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
     @Override
     public Result<String> stopSimulation() {
         // 设置设备不可检查状态
-        redisTemplate.opsForValue().set("MeterChecked", "0");
+        redisTemplate.opsForValue().set(RedisKeyConstants.SIM_METER_CHECKED, FLAG_DISABLED);
 
         // 清空运行设备集合，停止所有设备
         runningDevices.clear();
@@ -318,11 +352,11 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
 
         // 通过消息队列异步更新数据库状态
         // 由于异步线程的异常不被事务控制，使用消息队列确保可靠性
-        rocketMQTemplate.convertAndSend("OpsForDataBase", "LetAllMetersStopRunning");
+        rocketMQTemplate.convertAndSend(MqTopicConstants.OPS_FOR_DATABASE, MqTopicConstants.CMD_STOP_ALL_METERS);
 
         // 清理状态缓存，使用scan安全删除
         cache.invalidateAll();  // 清空本地缓存
-        redisScanDel(deviceStatusPrefix + "*", 100, redisTemplate);  // 删除Redis设备状态缓存
+        redisScanDel(deviceStatusPrefix + "*", STATUS_CACHE_SCAN_BATCH, redisTemplate);  // 删除Redis设备状态缓存
 
         // 清空任务映射
         deviceTasks.clear();
@@ -404,7 +438,7 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
             return Result.ok(result);
         }
         //缓存若未命中，查询数据库
-        int offset = RANDOM.nextInt(120 + 1);
+        int offset = RANDOM.nextInt(STATUS_CACHE_JITTER_BOUND);
         List<VirtualDevice> deviceStatus = this.lambdaQuery()
                 .select(VirtualDevice::getDeviceCode, VirtualDevice::getStatus, VirtualDevice::getIsRunning)
                 .in(VirtualDevice::getDeviceCode, remaining)
@@ -414,7 +448,7 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
                         device -> device.getStatus() + "," + device.getIsRunning()));
         result.putAll(map);
         map.forEach((key, value) -> {
-            redisTemplate.opsForValue().set(deviceStatusPrefix + key, value, 180 + offset, TimeUnit.SECONDS);
+            redisTemplate.opsForValue().set(deviceStatusPrefix + key, value, STATUS_CACHE_BASE_TTL_SECONDS + offset, TimeUnit.SECONDS);
             cache.put(key, value);
         });
         return Result.ok(result);
@@ -423,14 +457,14 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
 
     @Override
     public Result<String> changeTime(int time) {
-        redisTemplate.opsForValue().set("Time", String.valueOf(time));
+        redisTemplate.opsForValue().set(RedisKeyConstants.SIM_TIME, String.valueOf(time));
         return Result.ok(SuccessCode.TIME_CHANGE_SUCCESS.getCode(),
                 SuccessCode.TIME_CHANGE_SUCCESS.getMessage());
     }
 
     @Override
     public Result<String> changeSeason(int season) {
-        redisTemplate.opsForValue().set("Season", String.valueOf(season));
+        redisTemplate.opsForValue().set(RedisKeyConstants.SIM_SEASON, String.valueOf(season));
         return Result.ok(SuccessCode.SEASON_CHANGE_SUCCESS.getCode(), SuccessCode.SEASON_CHANGE_SUCCESS.getMessage());
     }
 
@@ -439,43 +473,43 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
      */
     @Override
     public Result<String> closeValue(List<String> ids) {
-        redisTemplate.opsForSet().add("meter_closed", ids.toArray(new String[0]));
+        redisTemplate.opsForSet().add(RedisKeyConstants.METER_CLOSED, ids.toArray(new String[0]));
         return Result.ok(SuccessCode.METER_CLOSE_SUCCESS.getCode(), SuccessCode.METER_CLOSE_SUCCESS.getMessage());
     }
 
     @Override
     public Result<String> open(List<String> ids) {
-        redisTemplate.opsForSet().remove("meter_closed", ids.toArray());
+        redisTemplate.opsForSet().remove(RedisKeyConstants.METER_CLOSED, ids.toArray());
         return Result.ok(SuccessCode.METER_OPEN_SUCCESS.getCode(), SuccessCode.METER_OPEN_SUCCESS.getMessage());
     }
 
     @Override
     public Result<String> openAllValue() {
-        redisTemplate.delete("meter_closed");
+        redisTemplate.delete(RedisKeyConstants.METER_CLOSED);
         return Result.ok(SuccessCode.METER_OPEN_SUCCESS.getCode(), SuccessCode.METER_OPEN_SUCCESS.getMessage());
     }
 
     @Override
     public Result<String> closeAllValue() {
-        Set<Object> keys = redisTemplate.opsForHash().keys("OnLineMap");
+        Set<Object> keys = redisTemplate.opsForHash().keys(RedisKeyConstants.ONLINE_MAP);
         List<String> list = keys.stream()
                 .map(Object::toString)
-                .filter(s -> !s.startsWith("2"))
+                .filter(s -> !s.startsWith(DeviceStatus.DEVICE_PREFIX_WATER_QUALITY))
                 .toList();
-        list.forEach(id -> redisTemplate.opsForSet().add("meter_closed", id));
+        list.forEach(id -> redisTemplate.opsForSet().add(RedisKeyConstants.METER_CLOSED, id));
         return Result.ok(SuccessCode.METER_CLOSE_SUCCESS.getCode(), SuccessCode.METER_CLOSE_SUCCESS.getMessage());
     }
 
 
     @Override
     public Result<String> destroyAll() {
-        if (Integer.parseInt(Objects.requireNonNull(redisTemplate.opsForValue().get("MeterChecked"))) == 1 ||
-                Integer.parseInt(Objects.requireNonNull(redisTemplate.opsForValue().get("WaterQualityChecked"))) == 1) {
+        if (FLAG_ENABLED.equals(redisTemplate.opsForValue().get(RedisKeyConstants.SIM_METER_CHECKED)) ||
+                FLAG_ENABLED.equals(redisTemplate.opsForValue().get(RedisKeyConstants.SIM_WATER_QUALITY_CHECKED))) {
             return Result.fail(ErrorCode.DEVICE_CANT_RESET_ERROR.code(), ErrorCode.DEVICE_CANT_RESET_ERROR.message());
         }
         this.isInit = false;
         cache.invalidateAll();
-        redisTemplate.opsForValue().set("isInit", "0");
+        redisTemplate.opsForValue().set(RedisKeyConstants.SIM_IS_INIT, FLAG_DISABLED);
         clearRedisAndDbData(redisTemplate,deviceMapper);
         return Result.ok(SuccessCode.DEVICE_RESET_SUCCESS.getCode(), SuccessCode.DEVICE_RESET_SUCCESS.getMessage());
     }
@@ -497,7 +531,7 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
         // 更新数据库：设置设备状态为离线，运行状态为false
         boolean updateResult = lambdaUpdate()
                 .in(VirtualDevice::getDeviceCode, ids)
-                .set(VirtualDevice::getStatus, "offline")
+                .set(VirtualDevice::getStatus, DeviceStatus.OFFLINE)
                 .set(VirtualDevice::getIsRunning, false)
                 .update();
 
@@ -523,9 +557,10 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
     @Override
     public Result<String> changeMode(String mode) {
         // 验证模式参数的有效性
-        if (mode.equals("burstPipe") || mode.equals("leaking") || mode.equals("normal") || mode.equals("shows")) {
+        if (DeviceStatus.MODE_BURST_PIPE.equals(mode) || DeviceStatus.MODE_LEAKING.equals(mode)
+                || DeviceStatus.MODE_NORMAL.equals(mode) || DeviceStatus.MODE_SHOWS.equals(mode)) {
             // 将模式存储到Redis中，供所有设备使用
-            redisTemplate.opsForValue().set("mode", mode);
+            redisTemplate.opsForValue().set(RedisKeyConstants.SIM_MODE, mode);
             return Result.ok(SuccessCode.METER_MODE_CHANGE_SUCCESS.getCode(),
                     SuccessCode.METER_MODE_CHANGE_SUCCESS.getMessage());
         }
@@ -539,8 +574,8 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
      */
     @Override
     public Result<Integer> getDeviceNums() {
-        if (Objects.equals(redisTemplate.opsForValue().get("isInit"), "1")) {
-            return Result.ok(Integer.parseInt(Objects.requireNonNull(redisTemplate.opsForValue().get("allDeviceNums"))));
+        if (Objects.equals(redisTemplate.opsForValue().get(RedisKeyConstants.SIM_IS_INIT), FLAG_ENABLED)) {
+            return Result.ok(Integer.parseInt(Objects.requireNonNull(redisTemplate.opsForValue().get(RedisKeyConstants.SIM_ALL_DEVICE_NUMS))));
         }
         else return Result.ok(0);
     }
@@ -569,8 +604,8 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
      */
     private void startHeartbeat(String deviceId) {
         // 获取心跳发送间隔（秒）和时间偏移（秒）
-        int time = Integer.parseInt(serverConfig.getMeterReportFrequency()) / 1000;
-        int offset = Integer.parseInt(serverConfig.getMeterTimeOffset()) / 1000;
+        int time = Integer.parseInt(serverConfig.getMeterReportFrequency()) / MILLIS_PER_SECOND;
+        int offset = Integer.parseInt(serverConfig.getMeterTimeOffset()) / MILLIS_PER_SECOND;
         // 启动定时心跳任务
         scheduler.scheduleAtFixedRate(() -> {
             long now = System.currentTimeMillis();
@@ -654,7 +689,7 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
         MeterDataBo dataBo = new MeterDataBo();
 
         // 获取模拟的时间参数（秒）
-        int time = Integer.parseInt(Objects.requireNonNull(redisTemplate.opsForValue().get("Time")));
+        int time = Integer.parseInt(Objects.requireNonNull(redisTemplate.opsForValue().get(RedisKeyConstants.SIM_TIME)));
 
         // 根据时间和楼宇类型生成水流量
         double flow = waterFlowGenerate(time, id);
@@ -663,20 +698,20 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
         double pressure = waterPressureGenerate(flow, serverConfig);
 
         // 获取当前季节参数
-        int season = Integer.parseInt(Objects.requireNonNull(redisTemplate.opsForValue().get("Season")));
+        int season = Integer.parseInt(Objects.requireNonNull(redisTemplate.opsForValue().get(RedisKeyConstants.SIM_SEASON)));
 
         // 根据季节设置水温计算的中间值和步长
         int mid, step;
         step = switch (season) {
-            case 1 -> {  // 春季
+            case SEASON_SPRING -> {  // 春季
                 mid = 15;  // 中间温度15度
                 yield 3;   // 步长3度
             }
-            case 2 -> {  // 夏季
+            case SEASON_SUMMER -> {  // 夏季
                 mid = 22;  // 中间温度22度
                 yield 5;   // 步长5度
             }
-            case 3 -> {  // 秋季
+            case SEASON_AUTUMN -> {  // 秋季
                 mid = 17;  // 中间温度17度
                 yield 2;   // 步长2度
             }
@@ -688,7 +723,7 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
 
         // 设置数据对象的基本信息
         dataBo.setDeviceId(id);  // 设备ID
-        dataBo.setDevice(1);    // 设备类型标识
+        dataBo.setDevice(DeviceStatus.DEVICE_TYPE_METER);    // 设备类型标识
 
         // 设置时间戳，添加随机纳秒避免时间戳完全相同
         dataBo.setTimeStamp(LocalDateTime.now().plusNanos(ThreadLocalRandom.current().nextInt(1000000)));
@@ -724,9 +759,9 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
 
         // 获取楼宇类型分界参数
         int education = Integer.parseInt(Objects.requireNonNull(redisTemplate.opsForValue()
-                .get("device:educationBuildings")));   // 教学楼数量
+                .get(RedisKeyConstants.DEVICE_EDUCATION_BUILDINGS)));   // 教学楼数量
         int experiment = Integer.parseInt(Objects.requireNonNull(redisTemplate.opsForValue()
-                .get("device:experimentBuildings"))); // 实验楼数量
+                .get(RedisKeyConstants.DEVICE_EXPERIMENT_BUILDINGS))); // 实验楼数量
 
         // 根据楼宇编号选择对应的流量生成算法
         if (buildingNum <= education) {
@@ -843,17 +878,17 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
     private Map<String, Integer> chooseDormitory(double v) {
         //宿舍楼的编号都在实验楼之后，下标是左闭右开的，firstIndex是第一个宿舍楼的下标
         int firstIndex = Integer.parseInt(Objects.requireNonNull(redisTemplate.opsForValue()
-                .get("device:experimentBuildings")));
+                .get(RedisKeyConstants.DEVICE_EXPERIMENT_BUILDINGS)));
         Long size;
-        size = redisTemplate.opsForSet().size("device:meter");
+        size = redisTemplate.opsForSet().size(RedisKeyConstants.DEVICE_METER);
         if (size != null) {
-            Map<Object, Object> entries = redisTemplate.opsForHash().randomEntries("OnLineMap", (long) (size * v));
+            Map<Object, Object> entries = redisTemplate.opsForHash().randomEntries(RedisKeyConstants.ONLINE_MAP, (long) (size * v));
             if (entries != null) {
                 return entries.keySet().stream()
                         .map(Object::toString)
-                        .filter(id -> id.startsWith("1"))
+                        .filter(id -> id.startsWith(DeviceStatus.DEVICE_PREFIX_METER))
                         .filter(id -> Integer.parseInt(id.substring(2, 4)) > firstIndex)
-                        .collect(Collectors.toMap(id -> id, id -> 30));
+                        .collect(Collectors.toMap(id -> id, id -> DORMITORY_ACTIVE_REPORT_QUOTA));
             }
         }
         return null;
@@ -979,12 +1014,12 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
      * 分配可以上报活跃水信息的设备
      */
     private void AssignRunnableActiveDevice() {
-        int education = Integer.parseInt(Objects.requireNonNull(redisTemplate.opsForValue().get("device:educationBuildings")));
-        int experiment = Integer.parseInt(Objects.requireNonNull(redisTemplate.opsForValue().get("device:experimentBuildings")));
+        int education = Integer.parseInt(Objects.requireNonNull(redisTemplate.opsForValue().get(RedisKeyConstants.DEVICE_EDUCATION_BUILDINGS)));
+        int experiment = Integer.parseInt(Objects.requireNonNull(redisTemplate.opsForValue().get(RedisKeyConstants.DEVICE_EXPERIMENT_BUILDINGS)));
         synchronized (lock1) {
             if (!isGetExperimentDevices) {
                 //设备全量列表
-                Set<String> members = Objects.requireNonNull(redisTemplate.opsForSet().members("device:meter"));
+                Set<String> members = Objects.requireNonNull(redisTemplate.opsForSet().members(RedisKeyConstants.DEVICE_METER));
                 //是实验楼的所有设备数量
                 int canRunning = (int) members.stream().filter(id -> {
                     int buildingNum = Integer.parseInt(id.substring(2, 4));
@@ -998,7 +1033,7 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
                             return buildingNum > education && buildingNum <= experiment;
                         })
                         .limit(Math.max(1, canRunning / 3))
-                        .collect(Collectors.toMap(id -> id, id -> 60));
+                        .collect(Collectors.toMap(id -> id, id -> EXPERIMENT_ACTIVE_REPORT_QUOTA));
                 isGetExperimentDevices = true;
             }
         }
@@ -1007,12 +1042,13 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
     private double getEducationFlow(int time, String deviceId) {
         // 教学区活跃时段（以小时为单位，0-23）
         // 假设：早上 8-12 点，下午 14-20 点
-        boolean isActiveTime = (time >= 8 * 3600 && time <= 12 * 3600) || (time >= 14 * 3600 && time <= 21 * 3600);
+        boolean isActiveTime = (time >= 8 * SECONDS_PER_HOUR && time <= 12 * SECONDS_PER_HOUR)
+                || (time >= 14 * SECONDS_PER_HOUR && time <= 21 * SECONDS_PER_HOUR);
         // 教学区设备集合，只第一次获取
-        int education = Integer.parseInt(Objects.requireNonNull(redisTemplate.opsForValue().get("device:educationBuildings")));
+        int education = Integer.parseInt(Objects.requireNonNull(redisTemplate.opsForValue().get(RedisKeyConstants.DEVICE_EDUCATION_BUILDINGS)));
         synchronized (this) {
             if (!isGetEducationDevices) {
-                Set<String> members = Objects.requireNonNull(redisTemplate.opsForSet().members("device:meter"));
+                Set<String> members = Objects.requireNonNull(redisTemplate.opsForSet().members(RedisKeyConstants.DEVICE_METER));
                 int canRunning = (int) members.stream()
                         .filter(id -> {
                             int building = Integer.parseInt(id.substring(2, 4));
@@ -1064,10 +1100,10 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
         double pi = Math.PI;
 
         // 一天 = 86400 秒，14 点 = 14 * 3600 秒
-        double phi = (pi / 2) - (2 * pi * 14 * 3600 / 86400);
+        double phi = (pi / 2) - (2 * pi * PEAK_TEMP_HOUR * SECONDS_PER_HOUR / SECONDS_PER_DAY);
 
         return keep3(
-                mid + step * Math.sin(2 * pi * time / 86400 + phi)
+                mid + step * Math.sin(2 * pi * time / SECONDS_PER_DAY + phi)
         );
     }
 
@@ -1087,11 +1123,10 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
             return Result.fail(ErrorCode.DEVICE_ALREADY_INIT_ERROR.code()
                     , ErrorCode.DEVICE_ALREADY_INIT_ERROR.message());
         }
-        String prefix = "device:";
         //清除上一次模拟数据
         clearRedisAndDbData(redisTemplate, deviceMapper);
-        redisTemplate.opsForValue().set(prefix + "educationBuildings", String.valueOf(educationBuildings));
-        redisTemplate.opsForValue().set(prefix + "experimentBuildings", String.valueOf(educationBuildings + experimentBuildings));
+        redisTemplate.opsForValue().set(RedisKeyConstants.DEVICE_EDUCATION_BUILDINGS, String.valueOf(educationBuildings));
+        redisTemplate.opsForValue().set(RedisKeyConstants.DEVICE_EXPERIMENT_BUILDINGS, String.valueOf(educationBuildings + experimentBuildings));
 
         DeviceIdList deviceIdList = initAllRedisData(buildings, floors, rooms, redisTemplate, redissonClient);
 
@@ -1102,20 +1137,20 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
         List<VirtualDevice> waterList = new ArrayList<>();
 
         //构建集合
-        buildDevicesList(meterDeviceIds, meterList, 1);
-        buildDevicesList(waterQualityDeviceIds, waterList, 2);
+        buildDevicesList(meterDeviceIds, meterList, DeviceStatus.DEVICE_TYPE_METER);
+        buildDevicesList(waterQualityDeviceIds, waterList, DeviceStatus.DEVICE_TYPE_WATER_QUALITY);
         VirtualMeterDeviceServiceImpl proxy = (VirtualMeterDeviceServiceImpl) AopContext.currentProxy();
         //异步写入数据库
-        pool.submit(() -> proxy.saveBatch(meterList, 2000));
-        pool.submit(() -> proxy.saveBatch(waterList, 2000));
+        pool.submit(() -> proxy.saveBatch(meterList, DB_SAVE_BATCH_SIZE));
+        pool.submit(() -> proxy.saveBatch(waterList, DB_SAVE_BATCH_SIZE));
         this.isInit = true;
         waterQualityDeviceService.setInit(true);
-        log.info("设备注册完成：校区 3 楼宇 {} 层数 {} 房间 {}", buildings, floors, rooms);
-        this.allSize = buildings * floors * rooms * 3;
+        log.info("设备注册完成：校区 {} 楼宇 {} 层数 {} 房间 {}", CampusEnum.MAX_CODE, buildings, floors, rooms);
+        this.allSize = buildings * floors * rooms * CampusEnum.MAX_CODE;
         //总数量写入redis
-        redisTemplate.opsForValue().set("allDeviceNums", String.valueOf(allSize));
+        redisTemplate.opsForValue().set(RedisKeyConstants.SIM_ALL_DEVICE_NUMS, String.valueOf(allSize));
         //新建时序数据库
-        rocketMQTemplate.convertAndSend("InfluxDB","rebuild");
+        rocketMQTemplate.convertAndSend(MqTopicConstants.INFLUXDB, MqTopicConstants.CMD_REBUILD_INFLUXDB);
         return Result.ok(SuccessCode.DEVICE_REGISTER_SUCCESS.getCode(),
                 SuccessCode.DEVICE_REGISTER_SUCCESS.getMessage());
     }
@@ -1132,14 +1167,14 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
             VirtualDevice virtualDevice = new VirtualDevice();
             virtualDevice.setDeviceType(type);
             virtualDevice.setDeviceCode(id);
-            String sn = "JX" + UUID.fastUUID().toString().substring(0, 18).toUpperCase();
+            String sn = SN_PREFIX + UUID.fastUUID().toString().substring(0, SN_UUID_LENGTH).toUpperCase();
             virtualDevice.setInstallDate(now);
             virtualDevice.setSnCode(sn);
             virtualDevice.setCampusNo(id.substring(1, 2));
             virtualDevice.setBuildingNo(id.substring(2, 4));
             virtualDevice.setFloorNo(id.substring(4, 6));
             virtualDevice.setRoomNo(id.substring(6, 9));
-            virtualDevice.setStatus("online");
+            virtualDevice.setStatus(DeviceStatus.ONLINE);
             virtualDevice.setIsRunning(false);
             virtualDeviceList.add(virtualDevice);
         });
@@ -1151,25 +1186,26 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
     public void markDeviceOnline(String deviceCode, long timestamp, DeviceMapper deviceMapper,
                                  StringRedisTemplate redisTemplate) {
         //得到自定义线程池
-        ExecutorService pools = getExecutorPools("markDeviceOnline", 5, 10, 60, 1000);
+        ExecutorService pools = getExecutorPools("markDeviceOnline",
+                MARK_ONLINE_CORE_POOL, MARK_ONLINE_MAX_POOL, MARK_ONLINE_KEEP_ALIVE_SECONDS, MARK_ONLINE_QUEUE_CAPACITY);
         // 1. 更新数据库状态（仅当当前为 offline 时）
         pools.submit(() -> {
             LambdaUpdateWrapper<VirtualDevice> updateWrapper =
                     new LambdaUpdateWrapper<VirtualDevice>()
                             .eq(VirtualDevice::getDeviceCode, deviceCode)
-                            .eq(VirtualDevice::getStatus, "offline")
+                            .eq(VirtualDevice::getStatus, DeviceStatus.OFFLINE)
                             .set(VirtualDevice::getIsRunning, true)
-                            .set(VirtualDevice::getStatus, "online");
+                            .set(VirtualDevice::getStatus, DeviceStatus.ONLINE);
             deviceMapper.update(updateWrapper);
         });
 
         // 2. 清理离线缓存
-        redisTemplate.delete("device:OffLine:" + deviceCode);
-        redisTemplate.delete("cache:device:status:" + deviceCode);
+        redisTemplate.delete(RedisKeyConstants.DEVICE_OFFLINE_PREFIX + deviceCode);
+        redisTemplate.delete(RedisKeyConstants.CACHE_DEVICE_STATUS_PREFIX + deviceCode);
         cache.invalidate(deviceCode);
         // 3. 加入心跳监控
         redisTemplate.opsForHash()
-                .put("OnLineMap", deviceCode, String.valueOf(timestamp));
+                .put(RedisKeyConstants.ONLINE_MAP, deviceCode, String.valueOf(timestamp));
     }
 
     /**
@@ -1177,8 +1213,8 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
      */
     private boolean isDeviceOnline(String deviceId) {
         //先查询缓存
-        String s = redisTemplate.opsForValue().get("device:OffLine:" + deviceId);
-        String status = "online";
+        String s = redisTemplate.opsForValue().get(RedisKeyConstants.DEVICE_OFFLINE_PREFIX + deviceId);
+        String status = DeviceStatus.ONLINE;
         if (s != null) {
             VirtualDevice device = this.lambdaQuery().eq(VirtualDevice::getDeviceCode, deviceId)
                     .one();
@@ -1186,7 +1222,7 @@ public class VirtualMeterDeviceServiceImpl extends ServiceImpl<DeviceMapper, Vir
                 status = device.getStatus();
             }
         }
-        return status.startsWith("online");
+        return status.startsWith(DeviceStatus.ONLINE);
     }
 
     public void madeSomeLocalCacheInvalidated(List<String> ids) {

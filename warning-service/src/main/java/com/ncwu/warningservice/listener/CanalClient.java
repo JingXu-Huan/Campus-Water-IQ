@@ -4,6 +4,8 @@ import com.alibaba.otter.canal.client.CanalConnector;
 import com.alibaba.otter.canal.client.CanalConnectors;
 import com.alibaba.otter.canal.protocol.CanalEntry;
 import com.alibaba.otter.canal.protocol.Message;
+import com.ncwu.common.Constants.DeviceStatus;
+import com.ncwu.common.enums.CampusEnum;
 import com.ncwu.warningservice.emailservice.EmailService;
 import com.ncwu.warningservice.wechatservice.WeChatNotifyService;
 import jakarta.annotation.PostConstruct;
@@ -25,6 +27,14 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class CanalClient {
 
+    private static final int CANAL_BATCH_SIZE = 100;
+    private static final long CANAL_POLL_SLEEP_MILLIS = 1000L;
+    private static final String TABLE_IOT_DEVICE_EVENT = "iot_device_event";
+    private static final String TABLE_DEVICE_RESERVATION = "device_reservation";
+    private static final String SEVERITY_NORMAL = "1";
+    private static final String SEVERITY_SERIOUS = "2";
+    private static final String SEVERITY_URGENT = "3";
+
     private CanalConnector connector;
     private final RocketMQTemplate rocketMQTemplate;
     private final WeChatNotifyService weChatNotifyService;
@@ -36,12 +46,21 @@ public class CanalClient {
     @Value("${canal.port:11111}")
     private int canalPort;
 
+    @Value("${canal.destination:example}")
+    private String canalDestination;
+
+    @Value("${canal.subscribe:water\\.(iot_device_event|device_reservation)}")
+    private String canalSubscribe;
+
+    @Value("${warning.repair.notify-email:jingxushi13@gmail.com}")
+    private String repairNotifyEmail;
+
     @PostConstruct
     public void init() {
         // 连接到Canal Server
         connector = CanalConnectors.newSingleConnector(
                 new InetSocketAddress(canalHost, canalPort),
-                "example",  // destination，对应conf/example
+                canalDestination,
                 "",
                 ""
         );
@@ -61,14 +80,14 @@ public class CanalClient {
         try {
             connector.connect();
             //监听的表
-            connector.subscribe("water\\.(iot_device_event|device_reservation)");
+            connector.subscribe(canalSubscribe);
             connector.rollback();
             while (true) {
-                Message message = connector.getWithoutAck(100);
+                Message message = connector.getWithoutAck(CANAL_BATCH_SIZE);
                 long batchId = message.getId();
 
                 if (batchId == -1 || message.getEntries().isEmpty()) {
-                    Thread.sleep(1000);
+                    Thread.sleep(CANAL_POLL_SLEEP_MILLIS);
                     continue;
                 }
 
@@ -111,29 +130,22 @@ public class CanalClient {
     }
 
     private void handleNewData(String tableName, Map<String, String> data) throws MessagingException {
-        if (tableName.equals("iot_device_event")) {
+        if (TABLE_IOT_DEVICE_EVENT.equals(tableName)) {
             String deviceCode = data.get("device_code");
             String eventTime = data.get("event_time");
             String eventLevel = data.get("event_level");
             String eventDesc = data.get("event_desc");
             String eventType = data.get("event_type");
             String suggestion = switch (eventType) {
-                case "ABNORMAL" -> "请断电重启，并且检查传感器是否正常工作。";
-                case "OFFLINE" -> "设备离线，请将设备重新断电启动。";
-                case "BurstPipe" -> "管网可能出现破损，请检查管网。";
+                case DeviceStatus.EVENT_ABNORMAL -> "请断电重启，并且检查传感器是否正常工作。";
+                case DeviceStatus.EVENT_OFFLINE -> "设备离线，请将设备重新断电启动。";
+                case DeviceStatus.EVENT_BURST_PIPE -> "管网可能出现破损，请检查管网。";
                 default -> "设备数据异常，请检查设备和传感器是否正常工作。";
             };
             weChatNotifyService.sendMdText(deviceCode, eventLevel, eventDesc, eventTime, suggestion);
-        } else if (tableName.equals("device_reservation")) {
+        } else if (TABLE_DEVICE_RESERVATION.equals(tableName)) {
             String deviceCode = data.get("device_code");
-            String campusNo = data.get("campus_no");
-            if (campusNo.equals("1")) {
-                campusNo = "花园校区";
-            } else if (campusNo.equals("2")) {
-                campusNo = "龙子湖校区";
-            } else {
-                campusNo = "江淮校区";
-            }
+            String campusNo = CampusEnum.getNameByCode(data.get("campus_no"));
             String buildingNo = data.get("building_no");
             String floorNo = data.get("floor_no");
             String unitNo = data.get("unit_no");
@@ -157,7 +169,7 @@ public class CanalClient {
                     remark
             );
 
-            emailService.sendMail("📢 用户新报修单", content, "jingxushi13@gmail.com");
+            emailService.sendMail("📢 用户新报修单", content, repairNotifyEmail);
         }
     }
 
@@ -305,18 +317,18 @@ public class CanalClient {
 
     private String severityColor(String severity) {
         return switch (severity) {
-            case "1" -> "#27ae60"; // 一般
-            case "2" -> "#e67e22"; // 较严重
-            case "3" -> "#e74c3c"; // 紧急
+            case SEVERITY_NORMAL -> "#27ae60"; // 一般
+            case SEVERITY_SERIOUS -> "#e67e22"; // 较严重
+            case SEVERITY_URGENT -> "#e74c3c"; // 紧急
             default -> "#333";
         };
     }
 
     private String severityText(String severity) {
         return switch (severity) {
-            case "1" -> "一般";
-            case "2" -> "严重";
-            case "3" -> "紧急";
+            case SEVERITY_NORMAL -> "一般";
+            case SEVERITY_SERIOUS -> "严重";
+            case SEVERITY_URGENT -> "紧急";
             default -> severity;
         };
     }

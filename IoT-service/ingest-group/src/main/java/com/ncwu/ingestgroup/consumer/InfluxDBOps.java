@@ -4,6 +4,8 @@ package com.ncwu.ingestgroup.consumer;
 import com.influxdb.client.DeleteApi;
 import com.influxdb.client.InfluxDBClient;
 import com.influxdb.client.InfluxDBClientFactory;
+import com.ncwu.common.constant.InfluxConstants;
+import com.ncwu.common.constant.MqTopicConstants;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import org.apache.rocketmq.spring.annotation.RocketMQMessageListener;
@@ -21,7 +23,7 @@ import java.time.ZoneOffset;
  */
 @Component
 @RequiredArgsConstructor
-@RocketMQMessageListener(topic = "InfluxDB", consumerGroup = "InfluxDBGroup")
+@RocketMQMessageListener(topic = MqTopicConstants.INFLUXDB, consumerGroup = MqTopicConstants.INFLUXDB_GROUP)
 public class InfluxDBOps implements RocketMQListener<String> {
 
     @Value("${influx.token}")
@@ -45,7 +47,7 @@ public class InfluxDBOps implements RocketMQListener<String> {
 
     @Override
     public void onMessage(String message) {
-        if (message.equals("rebuild")){
+        if (MqTopicConstants.CMD_REBUILD_INFLUXDB.equals(message)){
             clearData();
         }
     }
@@ -53,7 +55,7 @@ public class InfluxDBOps implements RocketMQListener<String> {
     private void clearData() {
         DeleteApi deleteApi = influxDBClient.getDeleteApi();
         // 删除 bucket 内所有数据（时间范围覆盖足够大）
-        OffsetDateTime start = OffsetDateTime.parse("1970-01-01T00:00:00Z");
+        OffsetDateTime start = OffsetDateTime.parse(InfluxConstants.EPOCH_START);
         OffsetDateTime stop  = OffsetDateTime.now(ZoneOffset.UTC).plusHours(1);
         // 删除所有 measurement（空 predicate = 不过滤）
         deleteApi.delete(start, stop, "", influxBucket, influxOrg);

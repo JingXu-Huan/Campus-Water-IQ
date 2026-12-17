@@ -1,5 +1,6 @@
 package com.ncwu.watergateway.filter;
 
+import com.ncwu.common.constant.HeaderConstants;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cloud.gateway.filter.GatewayFilter;
@@ -36,10 +37,14 @@ public class RateLimitGatewayFilterFactory extends AbstractGatewayFilterFactory<
         return new RateLimitGatewayFilter(config);
     }
 
+    private static final int DEFAULT_REPLENISH_RATE = 10;
+    private static final int DEFAULT_BURST_CAPACITY = 20;
+    private static final int FILTER_ORDER = -50;
+
     @Data
     public static class Config {
-        private int replenishRate = 10;
-        private int burstCapacity = 20;
+        private int replenishRate = DEFAULT_REPLENISH_RATE;
+        private int burstCapacity = DEFAULT_BURST_CAPACITY;
         private boolean enabled = true;
     }
 
@@ -65,18 +70,18 @@ public class RateLimitGatewayFilterFactory extends AbstractGatewayFilterFactory<
 
             private String getClientId(ServerHttpRequest request) {
                 // 使用IP地址作为客户端标识
-                String xForwardedFor = request.getHeaders().getFirst("X-Forwarded-For");
+                String xForwardedFor = request.getHeaders().getFirst(HeaderConstants.X_FORWARDED_FOR);
                 if (xForwardedFor != null && !xForwardedFor.isEmpty()) {
                     return xForwardedFor.split(",")[0].trim();
                 }
 
-                String xRealIp = request.getHeaders().getFirst("X-Real-IP");
+                String xRealIp = request.getHeaders().getFirst(HeaderConstants.X_REAL_IP);
                 if (xRealIp != null && !xRealIp.isEmpty()) {
                     return xRealIp;
                 }
 
                 return request.getRemoteAddress() != null ?
-                        request.getRemoteAddress().getAddress().getHostAddress() : "unknown";
+                        request.getRemoteAddress().getAddress().getHostAddress() : HeaderConstants.UNKNOWN_IP;
             }
 
             private boolean isRateLimited(String clientId) {
@@ -89,17 +94,17 @@ public class RateLimitGatewayFilterFactory extends AbstractGatewayFilterFactory<
             private Mono<Void> handleRateLimitExceeded(ServerWebExchange exchange) {
                 ServerHttpResponse response = exchange.getResponse();
                 response.setStatusCode(HttpStatus.TOO_MANY_REQUESTS);
-                response.getHeaders().add("Content-Type", "application/json");
+                response.getHeaders().add(HeaderConstants.CONTENT_TYPE, HeaderConstants.APPLICATION_JSON);
 
-                String body = String.format("{\"code\":429,\"message\":\"Rate limit exceeded\",\"timestamp\":%d}",
-                        System.currentTimeMillis());
+                String body = String.format("{\"code\":%d,\"message\":\"Rate limit exceeded\",\"timestamp\":%d}",
+                        HttpStatus.TOO_MANY_REQUESTS.value(), System.currentTimeMillis());
 
                 return response.writeWith(Mono.just(response.bufferFactory().wrap(body.getBytes())));
             }
 
             @Override
             public int getOrder() {
-                return -50;
+                return FILTER_ORDER;
             }
         }
 

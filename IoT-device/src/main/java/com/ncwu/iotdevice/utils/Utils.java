@@ -3,6 +3,10 @@ package com.ncwu.iotdevice.utils;
 
 import com.alibaba.nacos.shaded.com.google.common.util.concurrent.ThreadFactoryBuilder;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.ncwu.common.Constants.DeviceStatus;
+import com.ncwu.common.constant.RedisKeyConstants;
+import com.ncwu.common.constant.RegexConstants;
+import com.ncwu.common.enums.CampusEnum;
 import com.ncwu.iotdevice.AOP.annotation.InitLuaScript;
 import com.ncwu.iotdevice.config.ServerConfig;
 import com.ncwu.iotdevice.domain.Bo.DeviceIdList;
@@ -39,6 +43,26 @@ import static com.ncwu.iotdevice.AOP.Aspects.InitLuaScript.Lua_script;
 @Component
 @RequiredArgsConstructor
 public class Utils {
+    private static final long DEVICE_BLOOM_EXPECTED_INSERTIONS = 100_000L;
+    private static final double DEVICE_BLOOM_FALSE_PROBABILITY = 0.01;
+    private static final String FLAG_ENABLED = "1";
+    private static final String FLAG_DISABLED = "0";
+    private static final String INITIAL_TIME = "0";
+    private static final String DEFAULT_SEASON = "1";
+    private static final String NOT_STARTED_HEARTBEAT = "-1";
+    private static final int DECIMAL_SCALE = 3;
+    private static final double PRESSURE_FLOW_FACTOR = 0.15;
+    private static final double PRESSURE_NOISE_MIN = 0.01;
+    private static final double PRESSURE_NOISE_MAX = 0.03;
+    private static final int SCAN_BATCH_LARGE = 1000;
+    private static final int SCAN_BATCH_MEDIUM = 10;
+    private static final int SCAN_BATCH_SMALL = 3;
+    private static final int ONLINE_SAMPLE_SIZE = 10;
+    private static final int MARK_ONLINE_CORE_POOL = 5;
+    private static final int MARK_ONLINE_MAX_POOL = 10;
+    private static final int MARK_ONLINE_KEEP_ALIVE_SECONDS = 60;
+    private static final int MARK_ONLINE_QUEUE_CAPACITY = 1000;
+
     private final StringRedisTemplate redisTemplate;
 
 
@@ -60,7 +84,7 @@ public class Utils {
         Map<String, String> meterMap = new HashMap<>();
         List<String> meterDeviceIds = new ArrayList<>();
         List<String> waterQualityDeviceIds = new ArrayList<>();
-        for (int i = 1; i <= 3; i++) {
+        for (int i = CampusEnum.MIN_CODE; i <= CampusEnum.MAX_CODE; i++) {
             for (int b = 1; b <= buildings; b++) {
                 for (int f = 1; f <= floors; f++) {
                     waterQualityDeviceIds.add(String.format("2%d%02d%02d001", i, b, f));
@@ -71,40 +95,40 @@ public class Utils {
             }
         }
         // 先删除旧的布隆过滤器，避免残留数据影响
-        RBloomFilter<String> bloomFilter = redissonClient.getBloomFilter("device:bloom");
+        RBloomFilter<String> bloomFilter = redissonClient.getBloomFilter(RedisKeyConstants.DEVICE_BLOOM);
         bloomFilter.delete();
-        bloomFilter.tryInit(100000, 0.01);
+        bloomFilter.tryInit(DEVICE_BLOOM_EXPECTED_INSERTIONS, DEVICE_BLOOM_FALSE_PROBABILITY);
         bloomFilter.add(meterDeviceIds);
         bloomFilter.add(waterQualityDeviceIds);
         Map<String, String> map = Stream.concat(meterDeviceIds.stream(), waterQualityDeviceIds.stream())
-                .collect(Collectors.toMap(Function.identity(), id -> "-1"));
+                .collect(Collectors.toMap(Function.identity(), id -> NOT_STARTED_HEARTBEAT));
         try {
-            redisTemplate.opsForValue().set("TotalBuildings", String.valueOf(buildings));
+            redisTemplate.opsForValue().set(RedisKeyConstants.SIM_TOTAL_BUILDINGS, String.valueOf(buildings));
 
-            redisTemplate.opsForValue().set("Floors", String.valueOf(floors));
+            redisTemplate.opsForValue().set(RedisKeyConstants.SIM_FLOORS, String.valueOf(floors));
 
-            redisTemplate.opsForValue().set("Rooms", String.valueOf(rooms));
+            redisTemplate.opsForValue().set(RedisKeyConstants.SIM_ROOMS, String.valueOf(rooms));
             //初始化标志位
-            redisTemplate.opsForValue().set("isInit", "1");
+            redisTemplate.opsForValue().set(RedisKeyConstants.SIM_IS_INIT, FLAG_ENABLED);
             //水表总用水量
-            redisTemplate.opsForHash().putAll("meter:total_usage", meterMap);
+            redisTemplate.opsForHash().putAll(RedisKeyConstants.METER_TOTAL_USAGE, meterMap);
             //水表设备 id 集合
-            redisTemplate.opsForSet().add("device:meter", meterDeviceIds.toArray(new String[0]));
+            redisTemplate.opsForSet().add(RedisKeyConstants.DEVICE_METER, meterDeviceIds.toArray(new String[0]));
             //水质传感器设备 id 集合
-            redisTemplate.opsForSet().add("device:sensor", waterQualityDeviceIds.toArray(new String[0]));
+            redisTemplate.opsForSet().add(RedisKeyConstants.DEVICE_SENSOR, waterQualityDeviceIds.toArray(new String[0]));
             //所以设备心跳表
-            redisTemplate.opsForHash().putAll("OnLineMap", map);
+            redisTemplate.opsForHash().putAll(RedisKeyConstants.ONLINE_MAP, map);
             //管网发生的特殊事件
-            redisTemplate.opsForValue().set("mode", "normal");
+            redisTemplate.opsForValue().set(RedisKeyConstants.SIM_MODE, DeviceStatus.MODE_NORMAL);
             //当天时间
-            redisTemplate.opsForValue().set("Time", "0");
+            redisTemplate.opsForValue().set(RedisKeyConstants.SIM_TIME, INITIAL_TIME);
             //世界的季节
-            redisTemplate.opsForValue().set("Season", "1");
+            redisTemplate.opsForValue().set(RedisKeyConstants.SIM_SEASON, DEFAULT_SEASON);
             //水表在线状态可否受检
-            redisTemplate.opsForValue().set("MeterChecked", "0");
+            redisTemplate.opsForValue().set(RedisKeyConstants.SIM_METER_CHECKED, FLAG_DISABLED);
             //水质传感器在线状态可否受检
-            redisTemplate.opsForValue().set("WaterQualityChecked", "0");
-            redisTemplate.delete("SchoolUsage");
+            redisTemplate.opsForValue().set(RedisKeyConstants.SIM_WATER_QUALITY_CHECKED, FLAG_DISABLED);
+            redisTemplate.delete(RedisKeyConstants.SIM_SCHOOL_USAGE);
         } catch (Exception e) {
             throw new DeviceRegisterException("注册失败");
         }
@@ -115,47 +139,43 @@ public class Utils {
      * 方法清除 redis 和数据库中对应的旧数据
      */
     public static void clearRedisAndDbData(StringRedisTemplate redisTemplate, DeviceMapper deviceMapper) {
-        String prefix = "device:";
         try {
-            delRedisData(redisTemplate, prefix);
-            redisScanDel("device:OffLine:*", 1000, redisTemplate);
+            delRedisData(redisTemplate);
+            redisScanDel(RedisKeyConstants.DEVICE_OFFLINE_PREFIX + "*", SCAN_BATCH_LARGE, redisTemplate);
             deviceMapper.delete(null);
         } catch (Exception e) {
             throw new DeviceRegisterException("移除设备失败");
         }
     }
 
-    private static void delRedisData(StringRedisTemplate redisTemplate, String prefix) {
+    private static void delRedisData(StringRedisTemplate redisTemplate) {
         //清除缓存
-        redisScanDel("SchoolUsage:*",3,redisTemplate);
-        redisScanDel("WaterPredictionUsage:*",3,redisTemplate);
-        redisScanDel("historical:*",1000,redisTemplate);
-        redisScanDel("WaterQualityScore:*",10,redisTemplate);
-        redisScanDel("historical:*",1000,redisTemplate);
-        redisScanDel("SchoolUsage:*",3,redisTemplate);
-        redisScanDel("WaterPredictionUsage:*",3,redisTemplate);
-        redisTemplate.opsForValue().set("isInit", "0");
-        redisTemplate.delete("allDeviceNums");
-        redisTemplate.delete(prefix + "meter");
-        redisTemplate.delete(prefix + "sensor");
-        redisTemplate.delete("meter:total_usage");
-        redisTemplate.delete("OnLineMap");
-        redisTemplate.delete("Time");
-        redisTemplate.delete("Season");
-        redisTemplate.delete("WaterQualityChecked");
-        redisTemplate.delete("MeterChecked");
-        redisTemplate.delete(prefix + "DormitoryBuildings");
-        redisTemplate.delete(prefix + "educationBuildings");
-        redisTemplate.delete(prefix + "experimentBuildings");
-        redisTemplate.delete("{device:bloom}:config");
-        redisTemplate.delete("{Email:bloomfilter}:config");
-        redisTemplate.delete("{Phone:bloomfilter}:config");
-        redisTemplate.delete("{Uid:bloomfilter}:config");
-        redisTemplate.delete("device:bloom");
-        redisTemplate.delete("Phone:bloomfilter");
-        redisTemplate.delete("Uid:bloomfilter");
-        redisTemplate.delete("isInit");
-        redisTemplate.delete("mode");
+        redisScanDel(RedisKeyConstants.SIM_SCHOOL_USAGE + ":*", SCAN_BATCH_SMALL, redisTemplate);
+        redisScanDel(RedisKeyConstants.WATER_PREDICTION_USAGE_PREFIX + "*", SCAN_BATCH_SMALL, redisTemplate);
+        redisScanDel("historical:*", SCAN_BATCH_LARGE, redisTemplate);
+        redisScanDel(RedisKeyConstants.WATER_QUALITY_SCORE_PREFIX + "*", SCAN_BATCH_MEDIUM, redisTemplate);
+        redisTemplate.opsForValue().set(RedisKeyConstants.SIM_IS_INIT, FLAG_DISABLED);
+        redisTemplate.delete(RedisKeyConstants.SIM_ALL_DEVICE_NUMS);
+        redisTemplate.delete(RedisKeyConstants.DEVICE_METER);
+        redisTemplate.delete(RedisKeyConstants.DEVICE_SENSOR);
+        redisTemplate.delete(RedisKeyConstants.METER_TOTAL_USAGE);
+        redisTemplate.delete(RedisKeyConstants.ONLINE_MAP);
+        redisTemplate.delete(RedisKeyConstants.SIM_TIME);
+        redisTemplate.delete(RedisKeyConstants.SIM_SEASON);
+        redisTemplate.delete(RedisKeyConstants.SIM_WATER_QUALITY_CHECKED);
+        redisTemplate.delete(RedisKeyConstants.SIM_METER_CHECKED);
+        redisTemplate.delete(RedisKeyConstants.DEVICE_DORMITORY_BUILDINGS);
+        redisTemplate.delete(RedisKeyConstants.DEVICE_EDUCATION_BUILDINGS);
+        redisTemplate.delete(RedisKeyConstants.DEVICE_EXPERIMENT_BUILDINGS);
+        redisTemplate.delete(RedisKeyConstants.DEVICE_BLOOM_CONFIG);
+        redisTemplate.delete(RedisKeyConstants.EMAIL_BLOOM_CONFIG);
+        redisTemplate.delete(RedisKeyConstants.PHONE_BLOOM_CONFIG);
+        redisTemplate.delete(RedisKeyConstants.UID_BLOOM_CONFIG);
+        redisTemplate.delete(RedisKeyConstants.DEVICE_BLOOM);
+        redisTemplate.delete(RedisKeyConstants.PHONE_BLOOM_FILTER);
+        redisTemplate.delete(RedisKeyConstants.UID_BLOOM_FILTER);
+        redisTemplate.delete(RedisKeyConstants.SIM_IS_INIT);
+        redisTemplate.delete(RedisKeyConstants.SIM_MODE);
     }
 
     /**
@@ -190,7 +210,7 @@ public class Utils {
 
     public static double keep3(double v) {
         return BigDecimal.valueOf(v)
-                .setScale(3, RoundingMode.HALF_UP)
+                .setScale(DECIMAL_SCALE, RoundingMode.HALF_UP)
                 .doubleValue();
     }
 
@@ -200,7 +220,8 @@ public class Utils {
     public static double waterPressureGenerate(double flow, ServerConfig serverConfig) {
         //管网初始压力
         double p0 = serverConfig.getP0();
-        double pressure = p0 - 0.15 * flow + ThreadLocalRandom.current().nextDouble(0.01, 0.03);
+        double pressure = p0 - PRESSURE_FLOW_FACTOR * flow
+                + ThreadLocalRandom.current().nextDouble(PRESSURE_NOISE_MIN, PRESSURE_NOISE_MAX);
         //离散步长
         double s = serverConfig.getStep();
         double Pdiscrete = Math.round(pressure / s) * s;
@@ -217,25 +238,26 @@ public class Utils {
     public void markDeviceOnline(String deviceCode, long timestamp, DeviceMapper deviceMapper,
                                  StringRedisTemplate redisTemplate) {
         //得到自定义线程池
-        ExecutorService pools = getExecutorPools("markDeviceOnline", 5, 10, 60, 1000);
+        ExecutorService pools = getExecutorPools("markDeviceOnline",
+                MARK_ONLINE_CORE_POOL, MARK_ONLINE_MAX_POOL, MARK_ONLINE_KEEP_ALIVE_SECONDS, MARK_ONLINE_QUEUE_CAPACITY);
         // 1. 更新数据库状态（仅当当前为 offline 时）
         pools.submit(() -> {
             LambdaUpdateWrapper<VirtualDevice> updateWrapper =
                     new LambdaUpdateWrapper<VirtualDevice>()
                             .eq(VirtualDevice::getDeviceCode, deviceCode)
-                            .eq(VirtualDevice::getStatus, "offline")
+                            .eq(VirtualDevice::getStatus, DeviceStatus.OFFLINE)
                             .set(VirtualDevice::getIsRunning, true)
-                            .set(VirtualDevice::getStatus, "online");
+                            .set(VirtualDevice::getStatus, DeviceStatus.ONLINE);
             deviceMapper.update(updateWrapper);
         });
 
         // 2. 清理离线缓存
-        redisTemplate.delete("device:OffLine:" + deviceCode);
-        redisTemplate.delete("cache:device:status:" + deviceCode);
+        redisTemplate.delete(RedisKeyConstants.DEVICE_OFFLINE_PREFIX + deviceCode);
+        redisTemplate.delete(RedisKeyConstants.CACHE_DEVICE_STATUS_PREFIX + deviceCode);
 
         // 3. 加入心跳监控
         redisTemplate.opsForHash()
-                .put("OnLineMap", deviceCode, String.valueOf(timestamp));
+                .put(RedisKeyConstants.ONLINE_MAP, deviceCode, String.valueOf(timestamp));
     }
 
 
@@ -243,7 +265,7 @@ public class Utils {
     public boolean checkId(List<String> ids) {
         Long result = redisTemplate.execute(
                 Lua_script,
-                List.of("device:meter"),
+                List.of(RedisKeyConstants.DEVICE_METER),
                 ids.toArray()
         );
         return Long.valueOf(1L).equals(result);
@@ -277,7 +299,7 @@ public class Utils {
      */
     public long getNow() {
         long now = 0;
-        Map<Object, Object> entries = redisTemplate.opsForHash().randomEntries("OnLineMap", 10);
+        Map<Object, Object> entries = redisTemplate.opsForHash().randomEntries(RedisKeyConstants.ONLINE_MAP, ONLINE_SAMPLE_SIZE);
         if (entries != null && !entries.isEmpty()) {
             if (entries.size() == 1) {
                 return System.currentTimeMillis();
@@ -300,7 +322,7 @@ public class Utils {
     public boolean hasInvalidDevice(String key, List<String> deviceIds) {
         AtomicBoolean hasInvalidDevice = new AtomicBoolean(false);
         deviceIds.forEach(id -> {
-            Boolean isMember = redisTemplate.opsForSet().isMember("device:" + key, id);
+            Boolean isMember = redisTemplate.opsForSet().isMember(RedisKeyConstants.DEVICE_PREFIX + key, id);
             if (Boolean.FALSE.equals(isMember)) {
                 hasInvalidDevice.set(true);
             }
@@ -309,14 +331,15 @@ public class Utils {
     }
 
     public boolean hasInvalidDevice(List<@NotBlank(message = "设备ID不能为空") @Pattern(
-            regexp = "^[12][1-3](0[1-9]|[1-9][0-9])(0[1-9]|[1-9][0-9])(00[1-9]|0[1-9][0-9]|[1-9][0-9]{2})$",
+            regexp = RegexConstants.DEVICE_ID_REGEX,
             message = "设备ID格式错误"
     ) String> deviceIds) {
         AtomicBoolean hasInvalidDevice = new AtomicBoolean(false);
         deviceIds.forEach(id -> {
             // 根据设备ID第一位判断类型：1=水表，2=传感器
-            String deviceType = id.charAt(0) == '1' ? "meter" : "sensor";
-            Boolean isMember = redisTemplate.opsForSet().isMember("device:" + deviceType, id);
+            String deviceType = id.startsWith(DeviceStatus.DEVICE_PREFIX_METER)
+                    ? DeviceStatus.DEVICE_KIND_METER : DeviceStatus.DEVICE_KIND_SENSOR;
+            Boolean isMember = redisTemplate.opsForSet().isMember(RedisKeyConstants.DEVICE_PREFIX + deviceType, id);
             if (Boolean.FALSE.equals(isMember)) {
                 hasInvalidDevice.set(true);
             }

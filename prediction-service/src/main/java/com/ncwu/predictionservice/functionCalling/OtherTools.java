@@ -1,6 +1,7 @@
 package com.ncwu.predictionservice.functionCalling;
 
 
+import com.ncwu.common.enums.CampusEnum;
 import dev.langchain4j.agent.tool.Tool;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -37,26 +38,17 @@ public class OtherTools {
 
     @Tool("根据校区编号获取校区名称")
     String getCampusName(int campusCode) {
-        return switch (campusCode) {
-            case 1 -> "花园校区";
-            case 2 -> "龙子湖校区";
-            case 3 -> "江淮校区";
-            default -> "未知校区";
-        };
+        CampusEnum campus = CampusEnum.fromCode(campusCode);
+        return campus != null ? campus.getDisplayName() : "未知校区";
     }
 
     @Tool("根据设备编码返回用户设备所在的的位置")
     String getPosOfUser(String deviceCode) {
         StringBuilder sb = new StringBuilder();
         int school = Integer.parseInt(deviceCode.substring(1, 2));
-        if (school == 1) {
-            sb.append("花园校区,");
-        }
-        if (school == 2) {
-            sb.append("龙子湖校区,");
-        }
-        if (school == 3) {
-            sb.append("江淮校区,");
+        CampusEnum campus = CampusEnum.fromCode(school);
+        if (campus != null) {
+            sb.append(campus.getDisplayName()).append(",");
         }
         int buildingsNo = Integer.parseInt(deviceCode.substring(2, 4));
         sb.append("第").append(buildingsNo).append("教学楼");

@@ -18,9 +18,11 @@ import java.util.concurrent.*;
 @Component
 @RequiredArgsConstructor
 public class Utils {
+    private static final int DEFAULT_DECIMAL_SCALE = 3;
+
     public static double keep2(double num) {
         return BigDecimal.valueOf(num)
-                .setScale(3, RoundingMode.HALF_UP)
+                .setScale(DEFAULT_DECIMAL_SCALE, RoundingMode.HALF_UP)
                 .doubleValue();
     }
 

@@ -1,6 +1,7 @@
 package com.ncwu.repairservice.controller;
 
 
+import com.ncwu.common.constant.RegexConstants;
 import com.ncwu.common.domain.vo.Result;
 import com.ncwu.common.enums.ErrorCode;
 import com.ncwu.repairservice.entity.domain.IotDeviceEvent;
@@ -33,6 +34,9 @@ import static com.ncwu.repairservice.tools.Utils.isUnValidDeviceId;
 @RequiredArgsConstructor
 @RequestMapping("/operations")
 public class OperationsController {
+    private static final String DEFAULT_PAGE_NUM = "1";
+    private static final String DEFAULT_PAGE_SIZE = "10";
+
     private final StringRedisTemplate redisTemplate;
     private final IDeviceReservationService deviceReservationService;
 
@@ -41,10 +45,10 @@ public class OperationsController {
      */
     @GetMapping("/listByStatus")
     public Result<List<UserReportVO>> getDeviceReportByStatus(
-            @Pattern(regexp = "DRAFT|CONFIRMED|PROCESSING|DONE|CANCELLED", message = "status 只能是 " +
+            @Pattern(regexp = RegexConstants.RESERVATION_STATUS_ALL_REGEX, message = "status 只能是 " +
                     "DRAFT、CONFIRMED、PROCESSING、DONE 或 CANCELLED") String status,
-            @RequestParam(name = "pageNum", defaultValue = "1") int pageNum,
-            @RequestParam(name = "pageSize", defaultValue = "10") int pageSize) {
+            @RequestParam(name = "pageNum", defaultValue = DEFAULT_PAGE_NUM) int pageNum,
+            @RequestParam(name = "pageSize", defaultValue = DEFAULT_PAGE_SIZE) int pageSize) {
         return deviceReservationService.getDeviceReportByStatus(status, pageNum, pageSize);
     }
 
@@ -52,7 +56,7 @@ public class OperationsController {
      * 修改报修单状态
      */
     @GetMapping("/changeStatus")
-    public Result<Boolean> changeStatus(@Pattern(regexp = "DRAFT|CONFIRMED|PROCESSING|DONE|CANCELLED",
+    public Result<Boolean> changeStatus(@Pattern(regexp = RegexConstants.RESERVATION_STATUS_ALL_REGEX,
                                                 message = "status 只能是 " + "DRAFT、CONFIRMED、PROCESSING、DONE 或 CANCELLED") String status,
                                         String deviceReservationId) {
         return deviceReservationService.changeStatus(status, deviceReservationId);
@@ -82,8 +86,8 @@ public class OperationsController {
      */
     @PostMapping("/listByDeviceCode")
     public Result<List<UserReportVO>> listByDeviceCode(@RequestParam @NotNull List<String> deviceCode,
-                                                       @RequestParam(name = "pageNum", defaultValue = "1") int pageNum,
-                                                       @RequestParam(name = "pageSize", defaultValue = "10") int pageSize) {
+                                                       @RequestParam(name = "pageNum", defaultValue = DEFAULT_PAGE_NUM) int pageNum,
+                                                       @RequestParam(name = "pageSize", defaultValue = DEFAULT_PAGE_SIZE) int pageSize) {
         if (isUnValidDeviceId(deviceCode, redisTemplate))
             return Result.fail(Collections.emptyList(), ErrorCode.PARAM_VALIDATION_ERROR.code(),
                     ErrorCode.PARAM_VALIDATION_ERROR.message());

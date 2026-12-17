@@ -6,8 +6,10 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ncwu.common.apis.repair_service.DeviceReservationServiceApi;
+import com.ncwu.common.constant.RedisKeyConstants;
 import com.ncwu.common.domain.dto.UserReportDTO;
 import com.ncwu.common.domain.vo.Result;
+import com.ncwu.common.enums.ReservationStatusEnum;
 import com.ncwu.repairservice.entity.domain.DeviceUser;
 import com.ncwu.repairservice.entity.po.DeviceReservation;
 import com.ncwu.repairservice.entity.vo.IotDeviceEventVo;
@@ -50,6 +52,14 @@ import static com.ncwu.common.utils.Utils.getExecutorPools;
 public class DeviceReservationServiceImpl extends ServiceImpl<DeviceReservationMapper, DeviceReservation>
         implements IDeviceReservationService ,DeviceReservationServiceApi{
 
+    private static final int WORKER_CORE_POOL_SIZE = 10;
+    private static final int WORKER_MAX_POOL_SIZE = 10;
+    private static final int WORKER_KEEP_ALIVE_SECONDS = 120;
+    private static final int WORKER_QUEUE_CAPACITY = 1000;
+    private static final long REPORT_CACHE_BASE_TTL_SECONDS = 120L;
+    private static final int REPORT_CACHE_JITTER_SECONDS = 30;
+    private static final long EMPTY_CACHE_TTL_MINUTES = 10L;
+
     private final RedissonClient redissonClient;
     private final DeviceReservationMapper deviceReservationMapper;
     private final StringRedisTemplate redisTemplate;
@@ -59,7 +69,8 @@ public class DeviceReservationServiceImpl extends ServiceImpl<DeviceReservationM
 
     @PostConstruct
     public void init() {
-        pool = getExecutorPools("userReport-work-Thread", 10, 10, 120, 1000);
+        pool = getExecutorPools("userReport-work-Thread",
+                WORKER_CORE_POOL_SIZE, WORKER_MAX_POOL_SIZE, WORKER_KEEP_ALIVE_SECONDS, WORKER_QUEUE_CAPACITY);
     }
 
     @Override
@@ -74,7 +85,7 @@ public class DeviceReservationServiceImpl extends ServiceImpl<DeviceReservationM
                 .eq(DeviceReservation::getStatus, userReportDTO.getStatus())
                 .eq(DeviceReservation::getFaultDesc, userReportDTO.getDesc());
 
-        RLock lock = redissonClient.getLock("user:add:reservation" + uid);
+        RLock lock = redissonClient.getLock(RedisKeyConstants.USER_ADD_RESERVATION_PREFIX + uid);
         lock.lock();
         try {
             if (this.exists(eq)) {
@@ -112,7 +123,7 @@ public class DeviceReservationServiceImpl extends ServiceImpl<DeviceReservationM
     @Override
     public Result<List<UserReportVO>> getDeviceReportByStatus(String status, int pageNum, int pageSize) {
         //尝试查询缓存
-        String s = redisTemplate.opsForValue().get("ReportByStatus:" + status);
+        String s = redisTemplate.opsForValue().get(RedisKeyConstants.REPORT_BY_STATUS_PREFIX + status);
         //反序列化回源对象
         if (s != null) {
             return Result.ok(JSON.parseArray(s, UserReportVO.class).stream().toList());
@@ -127,8 +138,10 @@ public class DeviceReservationServiceImpl extends ServiceImpl<DeviceReservationM
                     .map(this::toVO)
                     .toList();
             //异步写入 redis
-            pool.submit(() -> redisTemplate.opsForValue().set("ReportByStatus:" + status, JSON.toJSONString(voList),
-                    120 + ThreadLocalRandom.current().nextInt(30), TimeUnit.SECONDS));
+            pool.submit(() -> redisTemplate.opsForValue().set(RedisKeyConstants.REPORT_BY_STATUS_PREFIX + status,
+                    JSON.toJSONString(voList),
+                    REPORT_CACHE_BASE_TTL_SECONDS + ThreadLocalRandom.current().nextInt(REPORT_CACHE_JITTER_SECONDS),
+                    TimeUnit.SECONDS));
             return Result.ok(voList);
         }
     }
@@ -136,7 +149,7 @@ public class DeviceReservationServiceImpl extends ServiceImpl<DeviceReservationM
     @Override
     public Result<List<UserReportVO>> getUserReportByUserName(String userName) {
         //查询 redis
-        String s = redisTemplate.opsForValue().get("UserReportByUserName:" + userName);
+        String s = redisTemplate.opsForValue().get(RedisKeyConstants.USER_REPORT_BY_USERNAME_PREFIX + userName);
         if (s != null) {
             if (s.isEmpty()) {
                 return Result.ok(Collections.emptyList());
@@ -148,13 +161,14 @@ public class DeviceReservationServiceImpl extends ServiceImpl<DeviceReservationM
             List<UserReportVO> list = this.list(eq).stream().map(this::toVO).toList();
             if (list.isEmpty()) {
                 // 缓存空结果防止缓存穿透
-                redisTemplate.opsForValue().set("UserReportByUserName:" + userName, "",
-                        10 + ThreadLocalRandom.current().nextInt(1), TimeUnit.MINUTES);
+                redisTemplate.opsForValue().set(RedisKeyConstants.USER_REPORT_BY_USERNAME_PREFIX + userName, "",
+                        EMPTY_CACHE_TTL_MINUTES, TimeUnit.MINUTES);
                 return Result.ok(Collections.emptyList());
             }
             pool.submit(() -> redisTemplate.opsForValue()
-                    .set("UserReportByUserName:" + userName, JSON.toJSONString(list),
-                            120 + ThreadLocalRandom.current().nextInt(30), TimeUnit.SECONDS));
+                    .set(RedisKeyConstants.USER_REPORT_BY_USERNAME_PREFIX + userName, JSON.toJSONString(list),
+                            REPORT_CACHE_BASE_TTL_SECONDS + ThreadLocalRandom.current().nextInt(REPORT_CACHE_JITTER_SECONDS),
+                            TimeUnit.SECONDS));
             return Result.ok(list);
         }
     }
@@ -163,7 +177,7 @@ public class DeviceReservationServiceImpl extends ServiceImpl<DeviceReservationM
     public Result<Boolean> cancelReport(List<String> deviceReservationId) {
         LambdaUpdateWrapper<DeviceReservation> wrapper = new LambdaUpdateWrapper<>();
         wrapper.in(DeviceReservation::getId, deviceReservationId);
-        wrapper.set(DeviceReservation::getStatus, "CANCELLED");
+        wrapper.set(DeviceReservation::getStatus, ReservationStatusEnum.STATUS_CANCELLED);
         boolean update = update(wrapper);
         if (update) {
             return Result.ok(true);
@@ -173,7 +187,7 @@ public class DeviceReservationServiceImpl extends ServiceImpl<DeviceReservationM
     @Override
     public Result<List<UserReportVO>> listByDeviceCode(Collection<String> deviceCode, int pageNum, int pageSize) {
         //从redis查询
-        String s = redisTemplate.opsForValue().get("DeviceReportByDeviceCode:" + deviceCode);
+        String s = redisTemplate.opsForValue().get(RedisKeyConstants.DEVICE_REPORT_BY_CODE_PREFIX + deviceCode);
         if (s != null) {
             return Result.ok(JSON.parseArray(s, UserReportVO.class).stream().toList());
         } else {
@@ -186,8 +200,9 @@ public class DeviceReservationServiceImpl extends ServiceImpl<DeviceReservationM
                     .collect(Collectors.toList());
             //写入redis
             pool.submit(() -> redisTemplate.opsForValue()
-                    .set("DeviceReportByDeviceCode:" + deviceCode, JSON.toJSONString(voList),
-                            120 + ThreadLocalRandom.current().nextInt(30), TimeUnit.SECONDS));
+                    .set(RedisKeyConstants.DEVICE_REPORT_BY_CODE_PREFIX + deviceCode, JSON.toJSONString(voList),
+                            REPORT_CACHE_BASE_TTL_SECONDS + ThreadLocalRandom.current().nextInt(REPORT_CACHE_JITTER_SECONDS),
+                            TimeUnit.SECONDS));
             return Result.ok(voList);
         }
     }
@@ -195,7 +210,7 @@ public class DeviceReservationServiceImpl extends ServiceImpl<DeviceReservationM
     @Override
     public Result<List<UserReportVO>> getDeviceReportByDeviceCode(String deviceCode) {
         //查询 redis
-        String s = redisTemplate.opsForValue().get("DeviceReportByDeviceCode:" + deviceCode);
+        String s = redisTemplate.opsForValue().get(RedisKeyConstants.DEVICE_REPORT_BY_CODE_PREFIX + deviceCode);
         if (s != null) {
             return Result.ok(JSON.parseArray(s, UserReportVO.class).stream().toList());
         } else {
@@ -203,8 +218,9 @@ public class DeviceReservationServiceImpl extends ServiceImpl<DeviceReservationM
                     .eq(DeviceReservation::getDeviceCode, deviceCode);
             List<UserReportVO> list = this.list(eq).stream().map(this::toVO).toList();
             pool.submit(() -> redisTemplate.opsForValue()
-                    .set("DeviceReportByDeviceCode:" + deviceCode, JSON.toJSONString(list),
-                            120 + ThreadLocalRandom.current().nextInt(30), TimeUnit.SECONDS));
+                    .set(RedisKeyConstants.DEVICE_REPORT_BY_CODE_PREFIX + deviceCode, JSON.toJSONString(list),
+                            REPORT_CACHE_BASE_TTL_SECONDS + ThreadLocalRandom.current().nextInt(REPORT_CACHE_JITTER_SECONDS),
+                            TimeUnit.SECONDS));
             return Result.ok(list);
         }
     }
@@ -218,8 +234,8 @@ public class DeviceReservationServiceImpl extends ServiceImpl<DeviceReservationM
                 .set(DeviceReservation::getStatus, newStatus);
         this.update(set);
         pool.submit(() -> {
-            redisTemplate.delete("ReportByStatus:" + newStatus);
-            redisTemplate.delete("ReportByStatus:"+originalStatus);
+            redisTemplate.delete(RedisKeyConstants.REPORT_BY_STATUS_PREFIX + newStatus);
+            redisTemplate.delete(RedisKeyConstants.REPORT_BY_STATUS_PREFIX + originalStatus);
         });
         return Result.ok(true);
     }

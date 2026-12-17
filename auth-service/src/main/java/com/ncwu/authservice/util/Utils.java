@@ -2,6 +2,9 @@ package com.ncwu.authservice.util;
 
 
 import com.ncwu.common.apis.warning_service.EmailServiceInterFace;
+import com.ncwu.common.constant.MqTopicConstants;
+import com.ncwu.common.constant.RedisKeyConstants;
+import com.ncwu.common.enums.UserRoleEnum;
 import jakarta.mail.MessagingException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -29,43 +32,59 @@ import java.util.concurrent.TimeUnit;
 @RequiredArgsConstructor
 public class Utils {
 
+    private static final int RANDOM_SUFFIX_LENGTH = 10;
+    private static final String DEFAULT_NICKNAME_PREFIX = "User_";
+    private static final long EMAIL_LIMITER_PERMITS = 100L;
+    private static final long EMAIL_LIMITER_INTERVAL = 1L;
+    private static final long VERIFY_CODE_TTL_MINUTES = 5L;
+    private static final int VERIFY_CODE_ORIGIN = 100_000;
+    private static final int VERIFY_CODE_BOUND = 1_000_000;
+    private static final String OAUTH_PASSWORD_CHARS =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*";
+    private static final int OAUTH_PASSWORD_LENGTH = 24;
+    private static final String OAUTH_PASSWORD_PREFIX = "OAUTH_";
+
     @DubboReference(version = "1.0.0",interfaceClass = EmailServiceInterFace.class)
     private EmailServiceInterFace emailServiceInterFace;
 
     private final RocketMQTemplate rocketMQTemplate;
 
     public static String genUid(int type) {
-        String prefix = "user_";
-        switch (type) {
-            case 1 -> prefix = "user_";
-            case 2 -> prefix = "maintain";
-            case 3 -> prefix = "root";
-        }
-        return prefix + UUID.randomUUID().toString().replaceAll("-", "").substring(0, 10);
+        String prefix = UserRoleEnum.fromCode(type).getUidPrefix();
+        return prefix + UUID.randomUUID().toString().replaceAll("-", "").substring(0, RANDOM_SUFFIX_LENGTH);
     }
 
     public static String genNickName() {
-        return "User_" + UUID.randomUUID().toString().replaceAll("-", "").substring(0, 10);
+        return DEFAULT_NICKNAME_PREFIX + UUID.randomUUID().toString().replaceAll("-", "").substring(0, RANDOM_SUFFIX_LENGTH);
     }
 
     public void sendValidCodeToMail(String toEmail, RedissonClient redissonClient, StringRedisTemplate redisTemplate) {
-        RRateLimiter rateLimiter = redissonClient.getRateLimiter("Email:limiter");
-        rateLimiter.setRate(RateType.OVERALL, 100, 1, RateIntervalUnit.SECONDS);
+        RRateLimiter rateLimiter = redissonClient.getRateLimiter(RedisKeyConstants.EMAIL_LIMITER);
+        rateLimiter.setRate(RateType.OVERALL, EMAIL_LIMITER_PERMITS, EMAIL_LIMITER_INTERVAL, RateIntervalUnit.SECONDS);
         if (rateLimiter.tryAcquire()) {
             String code = genValidCode();
             try {
-                redisTemplate.opsForValue().set("Verify:EmailCode:" + toEmail, code, 5, TimeUnit.MINUTES);
+                redisTemplate.opsForValue().set(RedisKeyConstants.VERIFY_EMAIL_CODE_PREFIX + toEmail, code, VERIFY_CODE_TTL_MINUTES, TimeUnit.MINUTES);
                 emailServiceInterFace.sendVerificationCode(toEmail, code);
             } catch (MessagingException e) {
                 // 消息队列通知 - 邮件发送失败时发送到MQ进行重试
                 log.error("验证码发送失败，{}，已发送到MQ重试", toEmail);
-                rocketMQTemplate.convertAndSend("auth:email:failed",
+                rocketMQTemplate.convertAndSend(MqTopicConstants.AUTH_EMAIL_FAILED,
                         java.util.Map.of("email", toEmail, "code", code));
             }
         }
     }
 
     public static @NonNull String genValidCode() {
-        return String.valueOf(ThreadLocalRandom.current().nextInt(100000, 1000000));
+        return String.valueOf(ThreadLocalRandom.current().nextInt(VERIFY_CODE_ORIGIN, VERIFY_CODE_BOUND));
+    }
+
+    public static String genOAuthPassword() {
+        StringBuilder password = new StringBuilder(OAUTH_PASSWORD_LENGTH);
+        ThreadLocalRandom random = ThreadLocalRandom.current();
+        for (int i = 0; i < OAUTH_PASSWORD_LENGTH; i++) {
+            password.append(OAUTH_PASSWORD_CHARS.charAt(random.nextInt(OAUTH_PASSWORD_CHARS.length())));
+        }
+        return OAUTH_PASSWORD_PREFIX + password;
     }
 }

@@ -3,6 +3,7 @@ package com.ncwu.authservice.config.bloomfilter;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.ncwu.authservice.domain.entity.User;
 import com.ncwu.authservice.mapper.UserMapper;
+import com.ncwu.common.enums.UserRoleEnum;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RBloomFilter;
@@ -16,6 +17,9 @@ import java.util.List;
 @RequiredArgsConstructor
 @Slf4j
 public class BloomFilterDataLoader {
+
+    private static final long BLOOM_EXPECTED_INSERTIONS = 100_000L;
+    private static final double BLOOM_FALSE_PROBABILITY = 0.01;
 
     private final UserMapper userMapper;
     private final List<RBloomFilter<String>> userBloomFilter;
@@ -33,12 +37,12 @@ public class BloomFilterDataLoader {
                 phoneBloomFilter.delete();
                 uidBloomFilter.delete();
                 // 重新初始化布隆过滤器
-                emailBloomFilter.tryInit(100000L, 0.01);
-                phoneBloomFilter.tryInit(100000L, 0.01);
-                uidBloomFilter.tryInit(100000L, 0.01);
+                emailBloomFilter.tryInit(BLOOM_EXPECTED_INSERTIONS, BLOOM_FALSE_PROBABILITY);
+                phoneBloomFilter.tryInit(BLOOM_EXPECTED_INSERTIONS, BLOOM_FALSE_PROBABILITY);
+                uidBloomFilter.tryInit(BLOOM_EXPECTED_INSERTIONS, BLOOM_FALSE_PROBABILITY);
                 // 查询所有有效用户（只查询一次）
                 List<User> allUsers = userMapper.selectList(new LambdaQueryWrapper<User>()
-                                .eq(User::getStatus, 1));
+                                .eq(User::getStatus, UserRoleEnum.STATUS_ACTIVE));
                 log.info("找到 {} 个有效用户", allUsers.size());
                 // 分别添加到不同的布隆过滤器
                 allUsers.forEach(user -> {

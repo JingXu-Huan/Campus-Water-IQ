@@ -29,6 +29,10 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class WeChatOAuthService {
 
+    private static final long RETRY_MAX_ATTEMPTS = 3L;
+    private static final long RETRY_INITIAL_BACKOFF_SECONDS = 2L;
+    private static final long RETRY_MAX_BACKOFF_SECONDS = 10L;
+
     private final WebClient.Builder webClientBuilder;
     private final WeChatOAuthProperties weChatOAuthProperties;
 
@@ -61,8 +65,8 @@ public class WeChatOAuthService {
                     .retrieve()
                     .bodyToMono(new ParameterizedTypeReference<Map<String, Object>>() {
                     })
-                    .retryWhen(Retry.backoff(3, Duration.ofSeconds(2))
-                            .maxBackoff(Duration.ofSeconds(10))
+                    .retryWhen(Retry.backoff(RETRY_MAX_ATTEMPTS, Duration.ofSeconds(RETRY_INITIAL_BACKOFF_SECONDS))
+                            .maxBackoff(Duration.ofSeconds(RETRY_MAX_BACKOFF_SECONDS))
                             .doBeforeRetry(retrySignal -> 
                                 log.warn("WeChat API请求失败，正在进行第{}次重试", 
                                     retrySignal.totalRetries() + 1)))

@@ -1,6 +1,7 @@
 package com.ncwu.warningservice.emailservice;
 
 import com.ncwu.common.apis.warning_service.EmailServiceInterFace;
+import com.ncwu.common.constant.RegexConstants;
 import com.ncwu.common.enums.ErrorCode;
 import com.ncwu.common.domain.vo.Result;
 import jakarta.mail.MessagingException;
@@ -23,9 +24,12 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 @DubboService(version = "1.0.0",interfaceClass = EmailServiceInterFace.class)
 public class EmailService implements EmailServiceInterFace{
+    private static final long RETRY_BACKOFF_DELAY_MILLIS = 5000L;
+    private static final String CHARSET_UTF8 = "UTF-8";
+    private static final String VERIFICATION_CODE_SUBJECT = "验证码";
+
     private final JavaMailSender mailSender;
-    private static final Pattern MAIL_PATTERN =
-            Pattern.compile("^[a-zA-Z0-9_+&*-]+(?:\\.[a-zA-Z0-9_+&*-]+)*@(?:[a-zA-Z0-9-]+\\.)+[a-zA-Z]{2,7}$");
+    private static final Pattern MAIL_PATTERN = Pattern.compile(RegexConstants.EMAIL_REGEX);
     @Value("${spring.mail.fromEmail}")
     private String fromEmail;
 
@@ -40,7 +44,7 @@ public class EmailService implements EmailServiceInterFace{
 
     @Retryable(retryFor = {MessagingException.class, MailException.class},
             //默认重复三次
-            backoff = @Backoff(delay = 5000))
+            backoff = @Backoff(delay = RETRY_BACKOFF_DELAY_MILLIS))
     public Result<Boolean> sendVerificationCode(String toEmail, String code) throws MailException, MessagingException {
         if (isValidEmail(toEmail)) {
             return Result.fail(false, ErrorCode.PARAM_VALIDATION_ERROR.code(), ErrorCode.PARAM_VALIDATION_ERROR.message());
@@ -48,11 +52,11 @@ public class EmailService implements EmailServiceInterFace{
         //MimeMessage：支持多媒体内容的邮件消息对象，可以发送HTML格式邮件
         MimeMessage message = mailSender.createMimeMessage();
         //创建 MimeMessageHelper 辅助对象
-        MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
+        MimeMessageHelper helper = new MimeMessageHelper(message, true, CHARSET_UTF8);
         helper.setFrom(fromEmail);
         helper.setTo(toEmail);
         //主题
-        helper.setSubject("验证码");
+        helper.setSubject(VERIFICATION_CODE_SUBJECT);
         String content = buildContent(code);
         helper.setText(content, true);
         mailSender.send(message);
@@ -69,13 +73,13 @@ public class EmailService implements EmailServiceInterFace{
      */
     @Retryable(retryFor = {MessagingException.class, MailException.class},
             //默认重复三次
-            backoff = @Backoff(delay = 5000))
+            backoff = @Backoff(delay = RETRY_BACKOFF_DELAY_MILLIS))
     public Result<Boolean> sendMail(String subject, String content, String toEmail) throws MailException, MessagingException {
         if (isValidEmail(toEmail)) {
             return Result.fail(false, ErrorCode.PARAM_VALIDATION_ERROR.code(), ErrorCode.PARAM_VALIDATION_ERROR.message());
         }
         MimeMessage message = mailSender.createMimeMessage();
-        MimeMessageHelper mimeMessageHelper = new MimeMessageHelper(message, true, "UTF-8");
+        MimeMessageHelper mimeMessageHelper = new MimeMessageHelper(message, true, CHARSET_UTF8);
         mimeMessageHelper.setFrom(fromEmail);
         mimeMessageHelper.setTo(toEmail);
         mimeMessageHelper.setSubject(subject);

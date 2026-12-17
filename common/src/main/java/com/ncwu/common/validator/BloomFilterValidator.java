@@ -1,6 +1,7 @@
 package com.ncwu.common.validator;
 
 
+import com.ncwu.common.constant.RedisKeyConstants;
 import com.ncwu.common.validator.annotations.Bloom;
 import jakarta.validation.ConstraintValidator;
 import jakarta.validation.ConstraintValidatorContext;
@@ -23,7 +24,7 @@ public class BloomFilterValidator implements ConstraintValidator<Bloom, List<Str
 
     @Override
     public boolean isValid(List<String> list, ConstraintValidatorContext constraintValidatorContext) {
-        RBloomFilter<String> bloomFilter = redissonClient.getBloomFilter("device:bloom");
+        RBloomFilter<String> bloomFilter = redissonClient.getBloomFilter(RedisKeyConstants.DEVICE_BLOOM);
         boolean isValid = bloomFilter.contains(list) == list.size();
         
         if (!isValid) {

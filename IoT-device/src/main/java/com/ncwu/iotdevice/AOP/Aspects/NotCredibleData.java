@@ -1,6 +1,7 @@
 package com.ncwu.iotdevice.AOP.Aspects;
 
 
+import com.ncwu.common.Constants.DeviceStatus;
 import com.ncwu.iotdevice.AOP.annotation.NotCredible;
 import com.ncwu.iotdevice.config.ServerConfig;
 import com.ncwu.iotdevice.domain.Bo.MeterDataBo;
@@ -27,6 +28,13 @@ import static com.ncwu.iotdevice.utils.Utils.keep3;
 @RequiredArgsConstructor
 public class NotCredibleData {
 
+    private static final double FLOW_CORRUPT_PROBABILITY = 0.4;
+    private static final double TEMP_CORRUPT_PROBABILITY = 0.8;
+    private static final double FLOW_MULTIPLIER_MIN = 3.0;
+    private static final double FLOW_MULTIPLIER_MAX = 5.0;
+    private static final double OTHER_MULTIPLIER_MIN = 2.0;
+    private static final double OTHER_MULTIPLIER_MAX = 4.0;
+
     private final ServerConfig serverConfig;
 
     @Order(3)
@@ -49,15 +57,15 @@ public class NotCredibleData {
     public MeterDataBo dataNotCredibleProcessor(ProceedingJoinPoint pjp) {
         MeterDataBo dataBo = (MeterDataBo) pjp.getArgs()[0];
         double p = ThreadLocalRandom.current().nextDouble(1);
-        if (p <= 0.4) {
-            dataBo.setFlow(keep3(dataBo.getFlow() * ThreadLocalRandom.current().nextDouble(3, 5)));
-        } else if (p <= 0.8) {
-            dataBo.setWaterTem(keep3(dataBo.getWaterTem() * ThreadLocalRandom.current().nextDouble(2, 4)));
+        if (p <= FLOW_CORRUPT_PROBABILITY) {
+            dataBo.setFlow(keep3(dataBo.getFlow() * ThreadLocalRandom.current().nextDouble(FLOW_MULTIPLIER_MIN, FLOW_MULTIPLIER_MAX)));
+        } else if (p <= TEMP_CORRUPT_PROBABILITY) {
+            dataBo.setWaterTem(keep3(dataBo.getWaterTem() * ThreadLocalRandom.current().nextDouble(OTHER_MULTIPLIER_MIN, OTHER_MULTIPLIER_MAX)));
         } else {
-            dataBo.setPressure(keep3(dataBo.getPressure() * ThreadLocalRandom.current().nextDouble(2, 4)));
+            dataBo.setPressure(keep3(dataBo.getPressure() * ThreadLocalRandom.current().nextDouble(OTHER_MULTIPLIER_MIN, OTHER_MULTIPLIER_MAX)));
         }
         //模拟边缘设备计算
-        dataBo.setStatus("error");
+        dataBo.setStatus(DeviceStatus.ERROR);
         return dataBo;
     }
 }

@@ -3,6 +3,9 @@ package com.ncwu.iotdevice.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ncwu.common.constant.MqTopicConstants;
+import com.ncwu.common.constant.RedisKeyConstants;
+import com.ncwu.common.constant.WaterThresholdConstants;
 import com.ncwu.iotdevice.AOP.annotation.CloseValue;
 import com.ncwu.iotdevice.AOP.annotation.NotCredible;
 import com.ncwu.iotdevice.AOP.annotation.RandomEvent;
@@ -32,6 +35,10 @@ import static com.ncwu.iotdevice.utils.Utils.keep3;
 @Slf4j
 @Service
 public class DataSender {
+
+    private static final ZoneId DEFAULT_ZONE = ZoneId.of(WaterThresholdConstants.DEFAULT_ZONE_ID);
+    private static final double MILLIS_PER_SECOND = 1000.0;
+    private static final long NOT_STARTED_TIMESTAMP = -1L;
 
     //两个消息队列消费计数器，用于监控失败比例
     private final Counter messageSuccessCounter;
@@ -72,12 +79,12 @@ public class DataSender {
     @CloseValue
     public void sendMeterData(MeterDataBo dataBo) throws MessageSendException {
         String deviceId = dataBo.getDeviceId();
-        Object onLineMap = redisTemplate.opsForHash().get("OnLineMap", dataBo.getDeviceId());
-        long deviceCurrentTime = dataBo.getTimeStamp().atZone(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli();
+        Object onLineMap = redisTemplate.opsForHash().get(RedisKeyConstants.ONLINE_MAP, dataBo.getDeviceId());
+        long deviceCurrentTime = dataBo.getTimeStamp().atZone(DEFAULT_ZONE).toInstant().toEpochMilli();
         long now = System.currentTimeMillis();
         if (onLineMap != null) {
             long preTime = Long.parseLong(String.valueOf(onLineMap));
-            if (preTime == -1) {
+            if (preTime == NOT_STARTED_TIMESTAMP) {
                 heartBeat(deviceId, now);
                 return;
             }
@@ -85,15 +92,15 @@ public class DataSender {
                 log.warn("检测到重复数据，跳过上报{}", deviceId);
                 return;
             }
-            double increment = keep3(dataBo.getFlow() * (deviceCurrentTime - preTime) / 1000.0);
-            Double currentTotal = redisTemplate.opsForHash().increment("meter:total_usage", deviceId, increment);
+            double increment = keep3(dataBo.getFlow() * (deviceCurrentTime - preTime) / MILLIS_PER_SECOND);
+            Double currentTotal = redisTemplate.opsForHash().increment(RedisKeyConstants.METER_TOTAL_USAGE, deviceId, increment);
             dataBo.setTotalUsage(keep3(currentTotal));
         }
-        Boolean onLine = redisTemplate.hasKey("device:OffLine:" + deviceId);
+        Boolean onLine = redisTemplate.hasKey(RedisKeyConstants.DEVICE_OFFLINE_PREFIX + deviceId);
         if (onLine) {
             // 消息队列通知上线
             try {
-                rocketMQTemplate.convertAndSend("DeviceOnLine", deviceId);
+                rocketMQTemplate.convertAndSend(MqTopicConstants.DEVICE_ONLINE, deviceId);
                 messageSuccessCounter.increment();
             } catch (Exception e) {
                 log.error("设备上线通知发送失败: deviceId={}, error={}", deviceId, e.getMessage());
@@ -109,25 +116,25 @@ public class DataSender {
             throw new RuntimeException(e);
         }
         //Iot设备上报数据频率高，这里使用异步调用
-        asyncSendData("Meter-Data", data);
+        asyncSendData(MqTopicConstants.METER_DATA, data);
         
         // 数据上报成功后，同步更新心跳时间戳，确保心跳和数据的同步性
         heartBeat(deviceId, deviceCurrentTime);
     }
 
     public void heartBeat(String deviceId, long timestamp) {
-        redisTemplate.opsForHash().put("OnLineMap", deviceId, String.valueOf(timestamp));
+        redisTemplate.opsForHash().put(RedisKeyConstants.ONLINE_MAP, deviceId, String.valueOf(timestamp));
     }
 
     public void sendWaterQualityData(WaterQualityDataBo dataBo) throws MessageSendException {
         String deviceId = dataBo.getDeviceId();
         long timestamp = System.currentTimeMillis();
         //每次接到上报的数据，就查询redis的离线列表，看看有没有离线设备重新上报数据(重新上线)
-        Boolean onLine = redisTemplate.hasKey("device:OffLine:" + deviceId);
+        Boolean onLine = redisTemplate.hasKey(RedisKeyConstants.DEVICE_OFFLINE_PREFIX + deviceId);
         if (onLine) {
             //消息队列通知上线
             try {
-                rocketMQTemplate.convertAndSend("DeviceOnLine", deviceId);
+                rocketMQTemplate.convertAndSend(MqTopicConstants.DEVICE_ONLINE, deviceId);
                 messageSuccessCounter.increment();
             } catch (Exception e) {
                 log.error("设备上线通知发送失败: deviceId={}, error={}", deviceId, e.getMessage());
@@ -143,7 +150,7 @@ public class DataSender {
             throw new RuntimeException(e);
         }
         //Iot设备上报数据频率高，这里使用异步调用
-        asyncSendData("WaterQuality-Data", data);
+        asyncSendData(MqTopicConstants.WATER_QUALITY_DATA, data);
         
         // 数据上报成功后，同步更新心跳时间戳，确保心跳和数据的同步性
         heartBeat(deviceId, timestamp);

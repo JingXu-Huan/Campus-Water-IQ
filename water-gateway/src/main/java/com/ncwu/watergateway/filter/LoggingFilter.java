@@ -1,5 +1,6 @@
 package com.ncwu.watergateway.filter;
 
+import com.ncwu.common.constant.HeaderConstants;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
@@ -43,18 +44,18 @@ public class LoggingFilter implements GlobalFilter, Ordered {
     }
 
     private String getClientIp(ServerHttpRequest request) {
-        String xForwardedFor = request.getHeaders().getFirst("X-Forwarded-For");
+        String xForwardedFor = request.getHeaders().getFirst(HeaderConstants.X_FORWARDED_FOR);
         if (xForwardedFor != null && !xForwardedFor.isEmpty()) {
             return xForwardedFor.split(",")[0].trim();
         }
         
-        String xRealIp = request.getHeaders().getFirst("X-Real-IP");
+        String xRealIp = request.getHeaders().getFirst(HeaderConstants.X_REAL_IP);
         if (xRealIp != null && !xRealIp.isEmpty()) {
             return xRealIp;
         }
         
         return request.getRemoteAddress() != null ? 
-                request.getRemoteAddress().getAddress().getHostAddress() : "unknown";
+                request.getRemoteAddress().getAddress().getHostAddress() : HeaderConstants.UNKNOWN_IP;
     }
 
     @Override

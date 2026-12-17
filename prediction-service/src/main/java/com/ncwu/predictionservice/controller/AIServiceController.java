@@ -5,6 +5,7 @@ import com.ncwu.common.apis.IoTDataServiceApi;
 import com.ncwu.common.apis.iot_service.IotDataService;
 import com.ncwu.common.domain.bo.ToAIBO;
 import com.ncwu.common.domain.vo.Result;
+import com.ncwu.common.enums.CampusEnum;
 import com.ncwu.predictionservice.service.AiService;
 import com.ncwu.predictionservice.domain.vo.UsageVO;
 import jakarta.validation.constraints.Max;
@@ -26,19 +27,21 @@ import java.util.List;
 @RequiredArgsConstructor
 @RequestMapping("/ai")
 public class AIServiceController {
+    private static final int DUBBO_TIMEOUT_MILLIS = 10_000;
+
     private final AiService aiService;
 
-    @DubboReference(version = "1.0.0", interfaceClass = IoTDataServiceApi.class, timeout = 10000)
+    @DubboReference(version = "1.0.0", interfaceClass = IoTDataServiceApi.class, timeout = DUBBO_TIMEOUT_MILLIS)
     private IoTDataServiceApi ioTDataServiceApi;
 
-    @DubboReference(version = "1.0.0", interfaceClass = IotDataService.class, timeout = 10000)
+    @DubboReference(version = "1.0.0", interfaceClass = IotDataService.class, timeout = DUBBO_TIMEOUT_MILLIS)
     private IotDataService iotDataService;
 
     /**
      * 预测某校区明天的用水量（自动获取近七天数据）
      */
     @PostMapping("/predictTomorrowWaterUsage")
-    public Result<UsageVO> predictTomorrowWaterUsage(@Min(1) @Max(3) @RequestParam int campus) {
+    public Result<UsageVO> predictTomorrowWaterUsage(@Min(CampusEnum.MIN_CODE) @Max(CampusEnum.MAX_CODE) @RequestParam int campus) {
         try {
             // 通过 Dubbo 调用 IoT-service 获取近七天的用水数据
             Result<ToAIBO> response = ioTDataServiceApi.getRecentWeekUsage();
@@ -48,15 +51,12 @@ public class AIServiceController {
             }
 
             ToAIBO toAIBO = response.getData();
-            List<Double> usageData;
-
-            // 根据校区获取对应的用水数据
-            switch (campus) {
-                case 1 -> usageData = toAIBO.getHY();
-                case 2 -> usageData = toAIBO.getLH();
-                case 3 -> usageData = toAIBO.getJH();
-                default -> usageData = List.of();
-            }
+            CampusEnum campusEnum = CampusEnum.fromCode(campus);
+            List<Double> usageData = campusEnum == null ? List.of() : switch (campusEnum) {
+                case HUAYUAN -> toAIBO.getHY();
+                case LONGZIHU -> toAIBO.getLH();
+                case JIANGHUAI -> toAIBO.getJH();
+            };
 
             if (usageData == null || usageData.isEmpty()) {
                 return Result.fail(null, "暂无用水数据");

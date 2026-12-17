@@ -39,8 +39,8 @@ public class GlobalExceptionHandler implements ErrorWebExceptionHandler {
         
         // 根据异常类型设置状态码和错误信息
         HttpStatus status = HttpStatus.INTERNAL_SERVER_ERROR;
-        String message = "Internal Server Error";
-        int code = 500;
+        String message = status.getReasonPhrase();
+        int code = status.value();
 
         switch (ex) {
             case ResponseStatusException rse -> {
@@ -51,12 +51,12 @@ public class GlobalExceptionHandler implements ErrorWebExceptionHandler {
             case java.net.ConnectException connectException -> {
                 status = HttpStatus.SERVICE_UNAVAILABLE;
                 message = "Service unavailable";
-                code = 503;
+                code = status.value();
             }
             case java.util.concurrent.TimeoutException timeoutException -> {
                 status = HttpStatus.GATEWAY_TIMEOUT;
                 message = "Gateway timeout";
-                code = 504;
+                code = status.value();
             }
             default -> {
             }

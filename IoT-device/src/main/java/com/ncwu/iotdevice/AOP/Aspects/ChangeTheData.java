@@ -1,6 +1,9 @@
 package com.ncwu.iotdevice.AOP.Aspects;
 
 
+import com.ncwu.common.Constants.DeviceStatus;
+import com.ncwu.common.constant.RedisKeyConstants;
+import com.ncwu.common.constant.WaterThresholdConstants;
 import com.ncwu.iotdevice.AOP.annotation.RandomEvent;
 import com.ncwu.iotdevice.config.ServerConfig;
 import com.ncwu.iotdevice.domain.Bo.MeterDataBo;
@@ -30,6 +33,15 @@ import static com.ncwu.iotdevice.utils.Utils.waterPressureGenerate;
 @Component
 @RequiredArgsConstructor
 public class ChangeTheData {
+    private static final double BURST_PIPE_AFFECTED_RATIO = 0.05;
+    private static final double SHOWS_BASE_FLOW = 0.04;
+    private static final double SHOWS_RANDOM_FLOW_BOUND = 0.08;
+    private static final double BURST_DELTA_MIN = 0.25;
+    private static final double BURST_DELTA_MAX = 0.35;
+    private static final double BURST_MIN_PRESSURE = 0.12;
+    private static final double LEAKING_BASE_FLOW = 0.1;
+    private static final double LEAKING_RANDOM_FLOW_BOUND = 0.05;
+
     private final StringRedisTemplate redisTemplate;
     private final ServerConfig serverConfig;
     Set<String> set = ConcurrentHashMap.newKeySet();
@@ -37,20 +49,20 @@ public class ChangeTheData {
     @Order(2)
     @Around("@annotation(randomEvent)")
     public Object giveEvent(ProceedingJoinPoint pjp, RandomEvent randomEvent) throws Throwable {
-        String mode = redisTemplate.opsForValue().get("mode");
-        Long size = redisTemplate.opsForSet().size("device:meter");
+        String mode = redisTemplate.opsForValue().get(RedisKeyConstants.SIM_MODE);
+        Long size = redisTemplate.opsForSet().size(RedisKeyConstants.DEVICE_METER);
 
         if (size == null) {
             return null;
         }
         //正常模式
-        if (mode == null || "normal".equals(mode)) {
+        if (mode == null || DeviceStatus.MODE_NORMAL.equals(mode)) {
             return pjp.proceed();
         }
         //爆管
-        if ("burstPipe".equals(mode)) {
+        if (DeviceStatus.MODE_BURST_PIPE.equals(mode)) {
             MeterDataBo dataBo = getMeterDataBo(pjp);
-            if (set.size() < Math.max(1, size * 0.05)) {
+            if (set.size() < Math.max(1, size * BURST_PIPE_AFFECTED_RATIO)) {
                 set.add(dataBo.getDeviceId());
             }
             if (set.contains(dataBo.getDeviceId())) {
@@ -59,12 +71,12 @@ public class ChangeTheData {
             }
         }
         //漏水
-        if ("leaking".equals(mode)) {
+        if (DeviceStatus.MODE_LEAKING.equals(mode)) {
             MeterDataBo modifiedData = preLeakingProcessor(pjp);
             return pjp.proceed(new Object[]{modifiedData});
         }
         //演示
-        if ("shows".equals(mode)) {
+        if (DeviceStatus.MODE_SHOWS.equals(mode)) {
             MeterDataBo modifiedData = preShowsProcessor(pjp);
             return pjp.proceed(new Object[]{modifiedData});
         }
@@ -77,7 +89,7 @@ public class ChangeTheData {
      */
     private MeterDataBo preShowsProcessor(ProceedingJoinPoint pjp) {
         MeterDataBo meterDataBo = getMeterDataBo(pjp);
-        meterDataBo.setFlow(keep3(0.04 + ThreadLocalRandom.current().nextDouble(0.08)));
+        meterDataBo.setFlow(keep3(SHOWS_BASE_FLOW + ThreadLocalRandom.current().nextDouble(SHOWS_RANDOM_FLOW_BOUND)));
         return meterDataBo;
     }
 
@@ -90,16 +102,16 @@ public class ChangeTheData {
     private MeterDataBo preburstPipeProcessor(ProceedingJoinPoint point) {
         MeterDataBo dataBo = getMeterDataBo(point);
 
-        double dp = keep3(ThreadLocalRandom.current().nextDouble(0.25, 0.35));
-        double df = keep3(ThreadLocalRandom.current().nextDouble(0.25, 0.35));
+        double dp = keep3(ThreadLocalRandom.current().nextDouble(BURST_DELTA_MIN, BURST_DELTA_MAX));
+        double df = keep3(ThreadLocalRandom.current().nextDouble(BURST_DELTA_MIN, BURST_DELTA_MAX));
         Double originalPressure = dataBo.getPressure();
 
-        double modifiedPressure = Math.max(originalPressure - dp, 0.12);
+        double modifiedPressure = Math.max(originalPressure - dp, BURST_MIN_PRESSURE);
         dataBo.setPressure(modifiedPressure);
-        double modifiedFlow = Math.min(keep3(df), 0.5);
+        double modifiedFlow = Math.min(keep3(df), WaterThresholdConstants.HIGH_FLOW_THRESHOLD);
 
         dataBo.setFlow(modifiedFlow);
-        dataBo.setStatus("burstPipe");
+        dataBo.setStatus(DeviceStatus.MODE_BURST_PIPE);
         return dataBo;
     }
 
@@ -109,8 +121,8 @@ public class ChangeTheData {
     private MeterDataBo preLeakingProcessor(ProceedingJoinPoint point) {
         MeterDataBo dataBo = getMeterDataBo(point);
         //重新设置流速
-        double v = ThreadLocalRandom.current().nextDouble(0.05);
-        double flow = 0.1 + v;
+        double v = ThreadLocalRandom.current().nextDouble(LEAKING_RANDOM_FLOW_BOUND);
+        double flow = LEAKING_BASE_FLOW + v;
         dataBo.setFlow(flow);
         dataBo.setPressure(waterPressureGenerate(flow, serverConfig));
         return dataBo;

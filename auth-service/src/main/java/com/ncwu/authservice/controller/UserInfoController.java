@@ -4,6 +4,7 @@ package com.ncwu.authservice.controller;
 import com.ncwu.authservice.service.UserService;
 import com.ncwu.common.annotation.RequireRole;
 import com.ncwu.common.domain.vo.Result;
+import com.ncwu.common.enums.UserRoleEnum;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
@@ -65,7 +66,7 @@ public class UserInfoController {
     /**
      * 封禁某个用户
      */
-    @RequireRole(value = {3}, names = {"管理员"})
+    @RequireRole(value = {UserRoleEnum.CODE_ADMIN}, names = {"管理员"})
     @PostMapping("/FobbidenSomeUser")
     public Result<Boolean> forbiddenSomeUser(String uid) {
         return userService.forbiddenSomeUser(uid);
@@ -75,7 +76,7 @@ public class UserInfoController {
     /**
      * 解除封禁某个用户
      */
-    @RequireRole(value = {3}, names = {"管理员"})
+    @RequireRole(value = {UserRoleEnum.CODE_ADMIN}, names = {"管理员"})
     @PostMapping("/unFobbidenSomeUser")
     public Result<Boolean> unForbiddenSomeUser(String uid) {
         return userService.unforbiddenSomeUser(uid);
@@ -84,7 +85,7 @@ public class UserInfoController {
     /**
      * 更改用户类型
      */
-    @RequireRole(value = {3}, names = {"管理员"})
+    @RequireRole(value = {UserRoleEnum.CODE_ADMIN}, names = {"管理员"})
     @PostMapping("/chengeRole")
     public Result<Boolean> changeRole(String uid, Integer newRole) {
         return userService.changeRole(uid, newRole);

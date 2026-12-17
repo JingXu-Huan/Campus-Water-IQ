@@ -12,7 +12,13 @@ import com.influxdb.client.InfluxDBClient;
 import com.influxdb.client.QueryApi;
 import com.influxdb.query.FluxRecord;
 import com.influxdb.query.FluxTable;
+import com.ncwu.common.Constants.DeviceStatus;
 import com.ncwu.common.apis.iot_service.IotDataService;
+import com.ncwu.common.constant.HeaderConstants;
+import com.ncwu.common.constant.InfluxConstants;
+import com.ncwu.common.constant.RedisKeyConstants;
+import com.ncwu.common.constant.WaterThresholdConstants;
+import com.ncwu.common.enums.CampusEnum;
 import com.ncwu.common.enums.ErrorCode;
 import com.ncwu.common.enums.SuccessCode;
 import com.ncwu.common.domain.vo.Result;
@@ -71,6 +77,33 @@ import static com.ncwu.iotservice.util.DataFormatUtils.getDateFormatBo;
 @DubboService(version = "1.0.0", interfaceClass = IotDataService.class)
 public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDeviceData> implements IoTDataService, IotDataService {
 
+    private static final int WORKER_POOL_SIZE = 100;
+    private static final long REALTIME_METRIC_TTL_SECONDS = 5L;
+    private static final long HISTORICAL_CUTOFF_HOURS = 23L;
+    private static final long LOGICAL_EXPIRE_SECONDS = 120L;
+    private static final long TRENDS_CACHE_TTL_SECONDS = 60L;
+    private static final long QUALITY_SCORE_BASE_TTL_SECONDS = 60L;
+    private static final int QUALITY_SCORE_JITTER_SECONDS = 10;
+    private static final long PYTHON_TIMEOUT_SECONDS = 15L;
+    private static final String ENV_PYTHON_EXECUTABLE = "PYTHON_EXECUTABLE";
+    private static final String DEFAULT_PYTHON_EXECUTABLE = "python3";
+    private static final String WATER_QUALITY_SCRIPT = "water_quality.py";
+    private static final double PERCENT_SCALE = 100.0;
+    private static final int REGION_EDUCATION = 1;
+    private static final int REGION_EXPERIMENT = 2;
+    private static final int PEAK_SLOTS_MAX_INDEX = 95;
+    private static final long PEAK_START_STEP_MINUTES = 15L;
+    private static final long PEAK_END_STEP_MINUTES = 30L;
+    private static final int TOP_PEAK_COUNT = 3;
+    private static final long RECENT_WEEK_DAYS = 7L;
+    private static final int SWING_SAMPLE_COUNT = 15;
+    private static final long SWING_SAMPLE_SECONDS = 40L;
+    private static final int NIGHT_WINDOW_STEP_MINUTES = 10;
+    private static final int NIGHT_TOTAL_MINUTES = 8 * 60;
+    private static final int EXPORT_MAX_SAFE_SIZE = 10_000;
+    private static final long HISTORICAL_LOCK_WAIT_SECONDS = 5L;
+    private static final long HISTORICAL_CACHE_TTL_HOURS = 2L;
+
     private final InfluxDBClient influxDBClient;
     private final StringRedisTemplate redisTemplate;
     private final IoTDeviceDataMapper ioTDeviceDataMapper;
@@ -79,7 +112,7 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
     private final ServiceConfig serviceConfig;
 
     private final WaterUsageRecordMapper waterUsageRecordMapper;
-    private final ExecutorService pool = Executors.newFixedThreadPool(100);
+    private final ExecutorService pool = Executors.newFixedThreadPool(WORKER_POOL_SIZE);
 
     @DubboReference(version = "1.0.0")
     private VirtualMeterDeviceService virtualMeterDeviceService;
@@ -89,12 +122,14 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
         DateFormatBo result = getDateFormatBo(start, end);
         // Flux 查询一次拿到 start 和 end 的累计值
         String fluxQuery = String.format("""
-                from(bucket:"water")
+                from(bucket:"%s")
                   |> range(start: %s, stop: %s)
-                  |> filter(fn: (r) => r._measurement == "water_meter" and r._field == "usage" and r.deviceId == "%s")
+                  |> filter(fn: (r) => r._measurement == "%s" and r._field == "%s" and r.%s == "%s")
                   |> keep(columns: ["_time", "_value"])
                   |> sort(columns:["_time"])
-                """, result.startTime(), result.endTime(), deviceId);
+                """, InfluxConstants.DEFAULT_BUCKET, result.startTime(), result.endTime(),
+                InfluxConstants.MEASUREMENT_WATER_METER, InfluxConstants.FIELD_USAGE,
+                InfluxConstants.TAG_DEVICE_ID, deviceId);
 
         QueryApi queryApi = influxDBClient.getQueryApi();
 
@@ -126,13 +161,13 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
     @Override
     public Result<Double> getTotalUsage(String deviceId) {
         Double value = Double.valueOf(Objects.requireNonNull(redisTemplate.opsForHash()
-                .get("meter:total_usage", deviceId)).toString());
+                .get(RedisKeyConstants.METER_TOTAL_USAGE, deviceId)).toString());
         return Result.ok(value);
     }
 
     @Override
     public Result<Map<String, Double>> getSumWaterUsage(List<String> ids) {
-        List<Object> values = redisTemplate.opsForHash().multiGet("meter:total_usage", new ArrayList<>(ids));
+        List<Object> values = redisTemplate.opsForHash().multiGet(RedisKeyConstants.METER_TOTAL_USAGE, new ArrayList<>(ids));
         Map<String, Double> collect = IntStream.range(0, ids.size()).boxed()
                 .collect(Collectors.toMap(ids::get, i -> Double.valueOf(values.get(i).toString())));
         return Result.ok(collect);
@@ -140,22 +175,23 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
 
     @Override
     public Result<Double> getFlowNow(String deviceId) {
-        String cacheKey = "flow:now:" + deviceId;
+        String cacheKey = RedisKeyConstants.FLOW_NOW_PREFIX + deviceId;
         String cached = redisTemplate.opsForValue().get(cacheKey);
         if (cached != null) {
             return Result.ok(Double.parseDouble(cached));
         }
         String fluxQuery = String.format("""
-                from(bucket: "water")
+                from(bucket: "%s")
                 |> range(start: -10s)
                 |> filter(fn: (r) =>
-                        r._measurement == "water_meter" and
-                        r._field == "flow" and
-                        r.deviceId == "%s"
+                        r._measurement == "%s" and
+                        r._field == "%s" and
+                        r.%s == "%s"
                    )
                 |> last()
                 |> keep(columns: ["_time", "_value"])
-                """, deviceId);
+                """, InfluxConstants.DEFAULT_BUCKET, InfluxConstants.MEASUREMENT_WATER_METER,
+                InfluxConstants.FIELD_FLOW, InfluxConstants.TAG_DEVICE_ID, deviceId);
         Double flow;
         try {
             flow = influxDBClient.getQueryApi().query(fluxQuery).stream()
@@ -166,7 +202,7 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
         } catch (Exception e) {
             throw new QueryFailedException("查询失败，请重试");
         }
-        redisTemplate.opsForValue().set(cacheKey, String.valueOf(flow), 5, TimeUnit.SECONDS);
+        redisTemplate.opsForValue().set(cacheKey, String.valueOf(flow), REALTIME_METRIC_TTL_SECONDS, TimeUnit.SECONDS);
         return Result.ok(flow);
     }
 
@@ -181,12 +217,12 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
         String endTime = dateFormatBo.endTime();
 
         //检查时间跨度：超过23小时视为历史数据查询，使用分级缓存策略
-        if (Duration.between(start, end).toHours() >= 23) {
+        if (Duration.between(start, end).toHours() >= HISTORICAL_CUTOFF_HOURS) {
             return getHistoricalSchoolUsageWithCache(school, startTime, endTime);
         }
 
         String cacheKey = buildRealtimeSchoolUsageCacheKey(school, startTime, endTime);
-        RLock lock = redissonClient.getLock("SchoolUsageUpdateLock:" + cacheKey);
+        RLock lock = redissonClient.getLock(RedisKeyConstants.SCHOOL_USAGE_UPDATE_LOCK_PREFIX + cacheKey);
         Double res = null;
         String json = redisTemplate.opsForValue().get(cacheKey);
         if (json == null) {
@@ -238,7 +274,7 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
 
     @Async
     public void setValueToCache(Double data, String cacheKey) {
-        LocalDateTime expireTime = LocalDateTime.now().plusSeconds(120);
+        LocalDateTime expireTime = LocalDateTime.now().plusSeconds(LOGICAL_EXPIRE_SECONDS);
         SchoolUsageBO usageBO = new SchoolUsageBO(
                 data != null && Double.isFinite(data) && data >= 0 ? data : 0.0,
                 expireTime);
@@ -255,13 +291,13 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
         String fluxQuery = String.format("""
                 import "strings"
                 
-                from(bucket: "water")
+                from(bucket: "%s")
                   |> range(start: %s, stop: %s)
                   |> filter(fn: (r) =>
-                      r._measurement == "water_meter" and
-                      r._field == "usage"
+                      r._measurement == "%s" and
+                      r._field == "%s"
                   )
-                  |> group(columns: ["deviceId"])
+                  |> group(columns: ["%s"])
                   |> sort(columns: ["_time"])
                   |> reduce(
                       identity: {first: 0.0, last: 0.0, isFirst: true},
@@ -281,7 +317,9 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
                   |> group()
                   |> sum(column: "usage")
                   |> map(fn: (r) => ({ _value: r.usage }))
-                """, startTime, endTime, school);
+                """, InfluxConstants.DEFAULT_BUCKET, startTime, endTime,
+                InfluxConstants.MEASUREMENT_WATER_METER, InfluxConstants.FIELD_USAGE,
+                InfluxConstants.TAG_DEVICE_ID, school);
 
         Double usage;
         List<FluxTable> tables = influxDBClient.getQueryApi().query(fluxQuery);
@@ -303,7 +341,7 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
 
     @Override
     public Result<List<UsageBO>> waterTrendsForTheWeek(int campus) {
-        String cacheKey = "water:trends:" + campus;
+        String cacheKey = RedisKeyConstants.WATER_TRENDS_PREFIX + campus;
         String cached = redisTemplate.opsForValue().get(cacheKey);
         if (cached != null) {
             try {
@@ -316,7 +354,8 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
         }
         List<UsageBO> usageBOS = waterUsageRecordMapper.waterTrendsForTheWeek(campus);
         try {
-            redisTemplate.opsForValue().set(cacheKey, objectMapper.writeValueAsString(usageBOS), 60, TimeUnit.SECONDS);
+            redisTemplate.opsForValue().set(cacheKey, objectMapper.writeValueAsString(usageBOS),
+                    TRENDS_CACHE_TTL_SECONDS, TimeUnit.SECONDS);
         } catch (JsonProcessingException e) {
             log.warn("序列化趋势数据失败", e);
         }
@@ -359,7 +398,7 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
 
     @Override
     public Result<Double> getWaterQualityScore(String deviceId) {
-        String score = redisTemplate.opsForValue().get("WaterQualityScore:" + deviceId);
+        String score = redisTemplate.opsForValue().get(RedisKeyConstants.WATER_QUALITY_SCORE_PREFIX + deviceId);
         if (score != null) {
             return Result.ok(Double.parseDouble(score));
         } else {
@@ -374,17 +413,19 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
             } else if (chlorineData.isNaN() || phData.isNaN() || turbidityData.isNaN()) {
                 return Result.ok(Double.NaN);
             } else {
-                if (turbidityData > 1.0 || (phData < 6.5 || phData > 8.5) || (chlorineData < 0.05 || chlorineData > 0.85)) {
+                if (turbidityData > WaterThresholdConstants.TURBIDITY_MAX
+                        || (phData < WaterThresholdConstants.PH_MIN || phData > WaterThresholdConstants.PH_MAX)
+                        || (chlorineData < WaterThresholdConstants.CHLORINE_MIN || chlorineData > WaterThresholdConstants.CHLORINE_MAX)) {
                     //不合格
                     return Result.ok(0.0);
                 } else {
-                    String pythonExecutable = System.getenv().getOrDefault("PYTHON_EXECUTABLE", "python3");
+                    String pythonExecutable = System.getenv().getOrDefault(ENV_PYTHON_EXECUTABLE, DEFAULT_PYTHON_EXECUTABLE);
                     Path pythonScriptPath = null;
                     try {
                         // Spring Boot fat jar 中的 classpath 资源不是普通文件，先释放到临时文件再交给 Python。
-                        try (InputStream script = getClass().getClassLoader().getResourceAsStream("water_quality.py")) {
+                        try (InputStream script = getClass().getClassLoader().getResourceAsStream(WATER_QUALITY_SCRIPT)) {
                             if (script == null) {
-                                throw new IOException("water_quality.py not found on classpath");
+                                throw new IOException(WATER_QUALITY_SCRIPT + " not found on classpath");
                             }
                             pythonScriptPath = Files.createTempFile("water-quality-", ".py");
                             Files.copy(script, pythonScriptPath, StandardCopyOption.REPLACE_EXISTING);
@@ -404,7 +445,7 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
                         try (BufferedReader reader = new BufferedReader(new InputStreamReader(pr.getInputStream()))) {
                             resultStr = reader.lines().collect(Collectors.joining("\n")).trim();
                         }
-                        if (!pr.waitFor(15, TimeUnit.SECONDS)) {
+                        if (!pr.waitFor(PYTHON_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
                             pr.destroyForcibly();
                             log.error("Python 水质评分执行超时: {}", String.join(" ", cmd));
                             return Result.fail(Double.NaN, ErrorCode.QUERY_FAILED_ERROR.code(),
@@ -416,9 +457,11 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
                                     "Python water quality calculation failed");
                         }
                         try {
-                            double result = keep2(Double.parseDouble(resultStr)) * 100;
-                            redisTemplate.opsForValue().set("WaterQualityScore:" + deviceId, String.valueOf(result)
-                                    , 60 + ThreadLocalRandom.current().nextInt(10), TimeUnit.SECONDS);
+                            double result = keep2(Double.parseDouble(resultStr)) * PERCENT_SCALE;
+                            redisTemplate.opsForValue().set(RedisKeyConstants.WATER_QUALITY_SCORE_PREFIX + deviceId,
+                                    String.valueOf(result),
+                                    QUALITY_SCORE_BASE_TTL_SECONDS + ThreadLocalRandom.current().nextInt(QUALITY_SCORE_JITTER_SECONDS),
+                                    TimeUnit.SECONDS);
                             return Result.ok(result);
                         } catch (NumberFormatException e) {
                             log.error("无法解析Python输出为数字: {}", resultStr);
@@ -448,25 +491,26 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
 
     @Override
     public Result<Double> getTurbidity(String deviceId) {
-        String cacheKey = "water:turbidity:" + deviceId;
+        String cacheKey = RedisKeyConstants.WATER_TURBIDITY_PREFIX + deviceId;
         String cached = redisTemplate.opsForValue().get(cacheKey);
         if (cached != null) {
             return Result.ok(Double.parseDouble(cached));
         }
         String flux = String.format("""
-                    from(bucket: "water")
+                    from(bucket: "%s")
                       |> range(start: -1m)
                       |> filter(fn: (r) =>
-                        r._measurement == "water_quality" and
-                        r._field == "turbidity" and
-                        r.deviceId == "%s"
+                        r._measurement == "%s" and
+                        r._field == "%s" and
+                        r.%s == "%s"
                       )
                       |> last()
                       |> keep(columns: ["_time", "_value"])
-                """, deviceId);
+                """, InfluxConstants.DEFAULT_BUCKET, InfluxConstants.MEASUREMENT_WATER_QUALITY,
+                InfluxConstants.FIELD_TURBIDITY, InfluxConstants.TAG_DEVICE_ID, deviceId);
         Result<Double> result = getQueryResult(flux);
         if (result.getData() != null && !result.getData().isNaN()) {
-            redisTemplate.opsForValue().set(cacheKey, String.valueOf(result.getData()), 5, TimeUnit.SECONDS);
+            redisTemplate.opsForValue().set(cacheKey, String.valueOf(result.getData()), REALTIME_METRIC_TTL_SECONDS, TimeUnit.SECONDS);
         }
         return result;
     }
@@ -488,50 +532,52 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
 
     @Override
     public Result<Double> getPh(String deviceId) {
-        String cacheKey = "water:ph:" + deviceId;
+        String cacheKey = RedisKeyConstants.WATER_PH_PREFIX + deviceId;
         String cached = redisTemplate.opsForValue().get(cacheKey);
         if (cached != null) {
             return Result.ok(Double.parseDouble(cached));
         }
         String flux = String.format("""
-                    from(bucket: "water")
+                    from(bucket: "%s")
                       |> range(start: -1m)
                       |> filter(fn: (r) =>
-                        r._measurement == "water_quality" and
-                        r._field == "ph" and
-                        r.deviceId == "%s"
+                        r._measurement == "%s" and
+                        r._field == "%s" and
+                        r.%s == "%s"
                       )
                       |> last()
                       |> keep(columns: ["_time", "_value"])
-                """, deviceId);
+                """, InfluxConstants.DEFAULT_BUCKET, InfluxConstants.MEASUREMENT_WATER_QUALITY,
+                InfluxConstants.FIELD_PH, InfluxConstants.TAG_DEVICE_ID, deviceId);
         Result<Double> result = getQueryResult(flux);
         if (result.getData() != null && !result.getData().isNaN()) {
-            redisTemplate.opsForValue().set(cacheKey, String.valueOf(result.getData()), 5, TimeUnit.SECONDS);
+            redisTemplate.opsForValue().set(cacheKey, String.valueOf(result.getData()), REALTIME_METRIC_TTL_SECONDS, TimeUnit.SECONDS);
         }
         return result;
     }
 
     @Override
     public Result<Double> getChlorine(String deviceId) {
-        String cacheKey = "water:chlorine:" + deviceId;
+        String cacheKey = RedisKeyConstants.WATER_CHLORINE_PREFIX + deviceId;
         String cached = redisTemplate.opsForValue().get(cacheKey);
         if (cached != null) {
             return Result.ok(Double.parseDouble(cached));
         }
         String flux = String.format("""
-                    from(bucket: "water")
+                    from(bucket: "%s")
                       |> range(start: -1m)
                       |> filter(fn: (r) =>
-                        r._measurement == "water_quality" and
-                        r._field == "chlorine" and
-                        r.deviceId == "%s"
+                        r._measurement == "%s" and
+                        r._field == "%s" and
+                        r.%s == "%s"
                       )
                       |> last()
                       |> keep(columns: ["_time", "_value"])
-                """, deviceId);
+                """, InfluxConstants.DEFAULT_BUCKET, InfluxConstants.MEASUREMENT_WATER_QUALITY,
+                InfluxConstants.FIELD_CHLORINE, InfluxConstants.TAG_DEVICE_ID, deviceId);
         Result<Double> result = getQueryResult(flux);
         if (result.getData() != null && !result.getData().isNaN()) {
-            redisTemplate.opsForValue().set(cacheKey, String.valueOf(result.getData()), 5, TimeUnit.SECONDS);
+            redisTemplate.opsForValue().set(cacheKey, String.valueOf(result.getData()), REALTIME_METRIC_TTL_SECONDS, TimeUnit.SECONDS);
         }
         return result;
     }
@@ -546,15 +592,17 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
         String startTime = dateFormatBo.startTime();
         String endTime = dateFormatBo.endTime();
         String flux = String.format("""
-                from(bucket: "water")
+                from(bucket: "%s")
                   |> range(start: %s, stop: %s)
                   |> filter(fn: (r) =>
-                    r._measurement == "water_quality" and
-                    r._field == "flow" and
-                    r.deviceId == "%s"
+                    r._measurement == "%s" and
+                    r._field == "%s" and
+                    r.%s == "%s"
                   )
                   |> keep(columns: ["_time", "_value"])
-                """, startTime, endTime, deviceId);
+                """, InfluxConstants.DEFAULT_BUCKET, startTime, endTime,
+                InfluxConstants.MEASUREMENT_WATER_QUALITY, InfluxConstants.FIELD_FLOW,
+                InfluxConstants.TAG_DEVICE_ID, deviceId);
 
         List<FluxTable> tables = influxDBClient.getQueryApi().query(flux);
 
@@ -594,16 +642,19 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
         int unhandledAbnormalEvents = ioTDeviceDataMapper.countUnhandledAbnormalEvents();
 
         // 计算异常事件率（每台设备的平均异常事件数，上限设为5）
-        double abnormalEventRate = Math.min((double) unhandledAbnormalEvents / nums, 5.0);
+        double abnormalEventRate = Math.min((double) unhandledAbnormalEvents / nums,
+                WaterThresholdConstants.HEALTH_ABNORMAL_RATE_CAP);
 
         if (offlineRateData != null) {
             // 健康度评分计算：
             // 基础分100分
             // 离线率扣分：离线率 * 40分（离线率影响最大）
             // 异常事件扣分：异常事件率 * 12分（每台设备平均1个异常事件扣12分）
-            double healthScore = 100.0 - (offlineRateData * 40.0) - (abnormalEventRate * 12.0);
+            double healthScore = WaterThresholdConstants.HEALTH_SCORE_BASE
+                    - (offlineRateData * WaterThresholdConstants.HEALTH_OFFLINE_WEIGHT)
+                    - (abnormalEventRate * WaterThresholdConstants.HEALTH_ABNORMAL_WEIGHT);
             // 确保分数在0-100范围内
-            healthScore = Math.max(0.0, Math.min(100.0, healthScore));
+            healthScore = Math.max(0.0, Math.min(WaterThresholdConstants.HEALTH_SCORE_BASE, healthScore));
             return Result.ok(keep2(healthScore));
         }
         return Result.fail(Double.NaN, ErrorCode.GET_HEALTHY_SCORE_ERROR.code(), ErrorCode.GET_HEALTHY_SCORE_ERROR.message());
@@ -611,17 +662,17 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
 
     @Override
     public Result<Collection<String>> getOffLineList(int campus) {
-        Map<Object, Object> entries = redisTemplate.opsForHash().entries("OnLineMap");
+        Map<Object, Object> entries = redisTemplate.opsForHash().entries(RedisKeyConstants.ONLINE_MAP);
         Set<Object> ids = entries.keySet();
 
         Set<String> res = ids.stream()
                 .map(Object::toString)
                 .filter(id -> id.substring(1, 2)
                         //保留目标校区
-                        .equals(String.valueOf(campus)) && id.startsWith("1"))
+                        .equals(String.valueOf(campus)) && id.startsWith(DeviceStatus.DEVICE_PREFIX_METER))
                 .collect(Collectors.toSet());
         //全量列表
-        Set<String> meters = redisTemplate.opsForSet().members("device:meter");
+        Set<String> meters = redisTemplate.opsForSet().members(RedisKeyConstants.DEVICE_METER);
         assert meters != null;
         //移除其他校区的
         Set<String> collect = meters.stream()
@@ -635,31 +686,33 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
     @Override
     public Result<Long> getCampusOnLineNum(int campus) {
         return Result.ok(redisTemplate.opsForHash()
-                .entries("OnLineMap")
+                .entries(RedisKeyConstants.ONLINE_MAP)
                 .keySet()
                 .stream()
                 .map(Object::toString)
-                .filter(id -> id.substring(1, 2).equals(String.valueOf(campus)) && id.startsWith("1")).count());
+                .filter(id -> id.substring(1, 2).equals(String.valueOf(campus))
+                        && id.startsWith(DeviceStatus.DEVICE_PREFIX_METER)).count());
     }
 
     @Override
     public Result<Double> getPressureNow(String deviceId) {
-        String cacheKey = "water:pressure:" + deviceId;
+        String cacheKey = RedisKeyConstants.WATER_PRESSURE_PREFIX + deviceId;
         String cached = redisTemplate.opsForValue().get(cacheKey);
         if (cached != null) {
             return Result.ok(Double.parseDouble(cached));
         }
         String fluxQuery = String.format("""
-                from(bucket: "water")
+                from(bucket: "%s")
                 |> range(start: -1m)
                 |> filter(fn: (r) =>
-                                r._measurement == "water_meter" and
-                        r._field == "pressure" and
-                        r.deviceId == "%s"
+                                r._measurement == "%s" and
+                        r._field == "%s" and
+                        r.%s == "%s"
                    )
                 |> last()
                 |> keep(columns: ["_time", "_value"])
-                """, deviceId);
+                """, InfluxConstants.DEFAULT_BUCKET, InfluxConstants.MEASUREMENT_WATER_METER,
+                InfluxConstants.FIELD_PRESSURE, InfluxConstants.TAG_DEVICE_ID, deviceId);
         Double pressure;
         try {
             pressure = influxDBClient.getQueryApi().query(fluxQuery).stream()
@@ -670,28 +723,29 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
         } catch (Exception e) {
             throw new QueryFailedException("查询失败，请重试");
         }
-        redisTemplate.opsForValue().set(cacheKey, String.valueOf(pressure), 5, TimeUnit.SECONDS);
+        redisTemplate.opsForValue().set(cacheKey, String.valueOf(pressure), REALTIME_METRIC_TTL_SECONDS, TimeUnit.SECONDS);
         return Result.ok(pressure);
     }
 
     @Override
     public Result<Double> getTemNow(String deviceId) {
-        String cacheKey = "water:tem:" + deviceId;
+        String cacheKey = RedisKeyConstants.WATER_TEM_PREFIX + deviceId;
         String cached = redisTemplate.opsForValue().get(cacheKey);
         if (cached != null) {
             return Result.ok(Double.parseDouble(cached));
         }
         String fluxQuery = String.format("""
-                from(bucket: "water")
+                from(bucket: "%s")
                 |> range(start: -1m)
                 |> filter(fn: (r) =>
-                                r._measurement == "water_meter" and
-                        r._field == "tem" and
-                        r.deviceId == "%s"
+                                r._measurement == "%s" and
+                        r._field == "%s" and
+                        r.%s == "%s"
                    )
                 |> last()
                 |> keep(columns: ["_time", "_value"])
-                """, deviceId);
+                """, InfluxConstants.DEFAULT_BUCKET, InfluxConstants.MEASUREMENT_WATER_METER,
+                InfluxConstants.FIELD_TEM, InfluxConstants.TAG_DEVICE_ID, deviceId);
         Double tem;
         try {
             tem = influxDBClient.getQueryApi().query(fluxQuery).stream()
@@ -702,7 +756,7 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
         } catch (Exception e) {
             throw new QueryFailedException("查询失败，请重试");
         }
-        redisTemplate.opsForValue().set(cacheKey, String.valueOf(tem), 5, TimeUnit.SECONDS);
+        redisTemplate.opsForValue().set(cacheKey, String.valueOf(tem), REALTIME_METRIC_TTL_SECONDS, TimeUnit.SECONDS);
         return Result.ok(tem);
     }
 
@@ -715,12 +769,12 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
         AtomicDouble resOfExp = new AtomicDouble(0.0);
         AtomicDouble resOfDom = new AtomicDouble(0.0);
         final int lastIndexOfEduBuilding = Integer.parseInt(Objects.requireNonNull(redisTemplate.opsForValue()
-                .get("device:educationBuildings")));
+                .get(RedisKeyConstants.DEVICE_EDUCATION_BUILDINGS)));
 
         final int lastIndexOfExpBuilding = Integer.parseInt(Objects.requireNonNull(redisTemplate.opsForValue()
-                .get("device:experimentBuildings")));
+                .get(RedisKeyConstants.DEVICE_EXPERIMENT_BUILDINGS)));
 
-        redisTemplate.opsForHash().entries("meter:total_usage").forEach((k, v) -> {
+        redisTemplate.opsForHash().entries(RedisKeyConstants.METER_TOTAL_USAGE).forEach((k, v) -> {
             int index = Integer.parseInt(k.toString().substring(2, 4));
             if (index <= lastIndexOfEduBuilding) {
                 resOfEdu.addAndGet(Double.parseDouble(v.toString()));
@@ -732,9 +786,9 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
         });
 
         double sum = resOfEdu.get() + resOfExp.get() + resOfDom.get();
-        if (region == 1) {
+        if (region == REGION_EDUCATION) {
             return Result.ok(resOfEdu.get() / sum);
-        } else if (region == 2) {
+        } else if (region == REGION_EXPERIMENT) {
             return Result.ok(resOfExp.get() / sum);
         } else {
             return Result.ok(resOfDom.get() / sum);
@@ -749,9 +803,9 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
 
         // 生成时间段列表
         List<LocalDateTime[]> timeSlots = new ArrayList<>();
-        for (int i = 95; i >= 0; i--) {
-            LocalDateTime start = now.minusMinutes((i + 1) * 15L);
-            LocalDateTime end = now.minusMinutes(i * 30L);
+        for (int i = PEAK_SLOTS_MAX_INDEX; i >= 0; i--) {
+            LocalDateTime start = now.minusMinutes((i + 1) * PEAK_START_STEP_MINUTES);
+            LocalDateTime end = now.minusMinutes(i * PEAK_END_STEP_MINUTES);
             timeSlots.add(new LocalDateTime[]{start, end});
         }
 
@@ -783,7 +837,7 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
 
         // 取前3个高峰时段
         List<LocalDateTime> highUsageTimes = new ArrayList<>();
-        for (int i = 0; i < Math.min(3, usageList.size()); i++) {
+        for (int i = 0; i < Math.min(TOP_PEAK_COUNT, usageList.size()); i++) {
             highUsageTimes.add(usageList.get(i).getValue());
         }
 
@@ -796,23 +850,20 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
 
     @Override
     public Result<Map<Integer, Double>> getCampusRate() {
-        //1 花园
-        //2 龙子湖
-        //3 江淮
-        double[] res = new double[4];
+        double[] res = new double[CampusEnum.MAX_CODE + 1];
         HashMap<Integer, Double> map = new HashMap<>();
         double sum = 0.0;
-        CompletableFuture<Double>[] futures = new CompletableFuture[4];
-        for (int i = 1; i <= 3; i++) {
+        CompletableFuture<Double>[] futures = new CompletableFuture[CampusEnum.MAX_CODE + 1];
+        for (int i = CampusEnum.MIN_CODE; i <= CampusEnum.MAX_CODE; i++) {
             int finalI = i;
             futures[i] = CompletableFuture.supplyAsync(() -> getSchoolUsage(finalI, LocalDateTime.now().minusDays(1),
                     LocalDateTime.now()).getData());
         }
-        for (int i = 1; i <= 3; i++) {
+        for (int i = CampusEnum.MIN_CODE; i <= CampusEnum.MAX_CODE; i++) {
             res[i] = futures[i].join();
             sum += res[i];
         }
-        for (int i = 1; i <= 3; i++) {
+        for (int i = CampusEnum.MIN_CODE; i <= CampusEnum.MAX_CODE; i++) {
             if (sum == 0) {
                 map.put(i, Double.NaN);
             } else {
@@ -825,22 +876,22 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
 
     @Override
     public Result<ToAIBO> getRecentWeekUsage() {
-        LocalDateTime startDate = LocalDateTime.now().minusDays(7);
+        LocalDateTime startDate = LocalDateTime.now().minusDays(RECENT_WEEK_DAYS);
 
         List<Double> HY = new ArrayList<>();
         List<Double> LH = new ArrayList<>();
         List<Double> JH = new ArrayList<>();
 
         // 查询三个校区的数据
-        for (int school = 1; school <= 3; school++) {
+        for (int school = CampusEnum.MIN_CODE; school <= CampusEnum.MAX_CODE; school++) {
             List<WaterUsageRecord> records = waterUsageRecordMapper.selectRecentRecords(school, startDate);
             List<Double> usageList = records.stream()
                     .map(WaterUsageRecord::getUsage)
                     .collect(Collectors.toList());
 
-            if (school == 1) {
+            if (school == CampusEnum.HUAYUAN.getCode()) {
                 HY = usageList;
-            } else if (school == 2) {
+            } else if (school == CampusEnum.LONGZIHU.getCode()) {
                 LH = usageList;
             } else {
                 JH = usageList;
@@ -856,14 +907,14 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
 
     @Override
     public Result<Double> getQualityRate() {
-        Set<String> members = redisTemplate.opsForSet().members("device:sensor");
+        Set<String> members = redisTemplate.opsForSet().members(RedisKeyConstants.DEVICE_SENSOR);
         AtomicInteger cnt = new AtomicInteger(0);
         assert members != null;
         double n = members.size();
         members.forEach(id -> {
             Double score = getWaterQualityScore(id).getData();
             // Python 调用失败时返回 NaN，不能把 NaN 当成合格，否则页面会显示 100%。
-            if (score == null || !Double.isFinite(score) || score <= 60) {
+            if (score == null || !Double.isFinite(score) || score <= WaterThresholdConstants.WATER_QUALITY_FAIL_SCORE) {
                 cnt.getAndAdd(1);
             }
         });
@@ -879,19 +930,19 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
         LocalDateTime now = LocalDateTime.now();
         //结果映射集，每个学校的用水波动指数
         Map<String, Double> result = new HashMap<>();
-        for (int i = 1; i <= 3; i++) {
+        for (int i = CampusEnum.MIN_CODE; i <= CampusEnum.MAX_CODE; i++) {
             List<Double> points = new ArrayList<>();
             //采集次数
-            for (int j = 15; j >= 1; j--) {
+            for (int j = SWING_SAMPLE_COUNT; j >= 1; j--) {
                 // 从旧到新，保证时序正确
                 DateFormatBo dateFormatBo = getDateFormatBo(
                         //采集粒度是40秒
-                        now.minusSeconds((long) j * 40),
-                        now.minusSeconds((long) (j - 1) * 40)
+                        now.minusSeconds((long) j * SWING_SAMPLE_SECONDS),
+                        now.minusSeconds((long) (j - 1) * SWING_SAMPLE_SECONDS)
                 );
                 Double usage = getSchoolUsageFromDb(i, dateFormatBo.startTime, dateFormatBo.endTime).getData();
                 if (usage == null) {
-                    return Result.ok(Collections.emptyMap(), "200", "设备开启时间较短，暂无法分析");
+                    return Result.ok(Collections.emptyMap(), Result.SUCCESS_CODE, "设备开启时间较短，暂无法分析");
                 }
                 double data = keep2(usage);
                 if (data != 0) {
@@ -901,7 +952,7 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
             }
 //            System.out.println(points);
             double index = calcFluctuationIndex(points.toArray(new Double[0]));
-            result.put("school_" + i, index);
+            result.put(RedisKeyConstants.SCHOOL_PREFIX + i, index);
         }
         return Result.ok(result);
     }
@@ -911,20 +962,20 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
         double res = 0;
         // 从当天晚上22点整开始
         LocalDateTime night = LocalDateTime.now()
-                .withHour(22)
+                .withHour(WaterThresholdConstants.NIGHT_START_HOUR)
                 .withMinute(0)
                 .withSecond(0);
         //从当天的晚上10点开始，到早上5点，每十分钟查询一次数据库。
         //如果得到的用水量超过阈值，则认为异常
-        for (int j = 8 * 60 / 10; j >= 10; j -= 10) {
-            LocalDateTime start = night.minusMinutes(j * 10L);
-            LocalDateTime end = night.minusMinutes((j - 1) * 10L);
+        for (int j = NIGHT_TOTAL_MINUTES / NIGHT_WINDOW_STEP_MINUTES; j >= NIGHT_WINDOW_STEP_MINUTES; j -= NIGHT_WINDOW_STEP_MINUTES) {
+            LocalDateTime start = night.minusMinutes((long) j * NIGHT_WINDOW_STEP_MINUTES);
+            LocalDateTime end = night.minusMinutes((long) (j - 1) * NIGHT_WINDOW_STEP_MINUTES);
             //转换为influxdb要求的格式
             DateFormatBo dateFormatBo = getDateFormatBo(start, end);
             Result<Double> usage = getSchoolUsageFromDb(campus, dateFormatBo.startTime, dateFormatBo.endTime);
             Double data = usage.getData();
             data = data == null ? 0.00 : data;
-            if (data >= 1000) {
+            if (data >= WaterThresholdConstants.NIGHT_ABNORMAL_USAGE_THRESHOLD) {
                 res += data;
             }
         }
@@ -938,8 +989,8 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
             // 校验设备编号
             if (deviceCode == null || deviceCode.trim().isEmpty()) {
                 return ResponseEntity.badRequest()
-                        .header("Content-Type", "application/json")
-                        .body("{\"code\":\"S0500\",\"message\":\"设备编号不能为空\"}".getBytes());
+                        .header(HeaderConstants.CONTENT_TYPE, HeaderConstants.APPLICATION_JSON)
+                        .body(("{\"code\":\"" + ErrorCode.SYSTEM_ERROR.code() + "\",\"message\":\"设备编号不能为空\"}").getBytes());
             }
 
             // 查询设备数据
@@ -948,15 +999,15 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
                     .orderByDesc(IotDeviceData::getCollectTime);
             
             // 使用分页查询，避免SQL注入
-            int safeSize = Math.max(1, Math.min(maxSize, 10000)); // 安全限制：1-10000条
+            int safeSize = Math.max(1, Math.min(maxSize, EXPORT_MAX_SAFE_SIZE)); // 安全限制：1-10000条
             Page<IotDeviceData> page = new Page<>(1, safeSize);
             IPage<IotDeviceData> deviceDataPage = baseMapper.selectPage(page, queryWrapper);
             List<IotDeviceData> deviceDataList = deviceDataPage.getRecords();
 
             if (deviceDataList.isEmpty()) {
                 return ResponseEntity.ok()
-                        .header("Content-Type", "application/json")
-                        .body("{\"code\":\"S0500\",\"message\":\"未找到设备数据\"}".getBytes());
+                        .header(HeaderConstants.CONTENT_TYPE, HeaderConstants.APPLICATION_JSON)
+                        .body(("{\"code\":\"" + ErrorCode.SYSTEM_ERROR.code() + "\",\"message\":\"未找到设备数据\"}").getBytes());
             }
 
             // 转换为Map列表用于Excel导出
@@ -978,8 +1029,8 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
         } catch (Exception e) {
             log.error("导出设备数据报表失败: {}", e.getMessage(), e);
             return ResponseEntity.internalServerError()
-                    .header("Content-Type", "application/json")
-                    .body(("{\"code\":\"S0500\",\"message\":\"" + e.getMessage() + "\"}").getBytes());
+                    .header(HeaderConstants.CONTENT_TYPE, HeaderConstants.APPLICATION_JSON)
+                    .body(("{\"code\":\"" + ErrorCode.SYSTEM_ERROR.code() + "\",\"message\":\"" + e.getMessage() + "\"}").getBytes());
         }
     }
 
@@ -1002,7 +1053,7 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
             count++;
         }
 
-        return count == 0 ? 0.0 : (sum / count) * 100;
+        return count == 0 ? 0.0 : (sum / count) * PERCENT_SCALE;
     }
 
     /**
@@ -1028,9 +1079,9 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
         }
 
         // 缓存未命中，使用分布式锁防止缓存击穿
-        RLock lock = redissonClient.getLock("historical:usage:lock:" + school);
+        RLock lock = redissonClient.getLock(RedisKeyConstants.HISTORICAL_USAGE_LOCK_PREFIX + school);
         try {
-            if (lock.tryLock(5, TimeUnit.SECONDS)) {
+            if (lock.tryLock(HISTORICAL_LOCK_WAIT_SECONDS, TimeUnit.SECONDS)) {
                 // 双重检查，防止其他线程已经设置了缓存
                 cachedData = redisTemplate.opsForValue().get(cacheKey);
                 if (cachedData != null) {
@@ -1048,7 +1099,7 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
                 Result<Double> dbResult = getSchoolUsageFromDb(school, startTime, endTime);
                 double usage = dbResult.getData() != null && Double.isFinite(dbResult.getData())
                         && dbResult.getData() >= 0 ? dbResult.getData() : 0.0;
-                redisTemplate.opsForValue().set(cacheKey, String.valueOf(usage), Duration.ofHours(2));
+                redisTemplate.opsForValue().set(cacheKey, String.valueOf(usage), Duration.ofHours(HISTORICAL_CACHE_TTL_HOURS));
                 return dbResult;
             }
         } catch (InterruptedException e) {
@@ -1067,7 +1118,7 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
     }
 
     private String buildRealtimeSchoolUsageCacheKey(int school, String startTime, String endTime) {
-        return String.format("SchoolUsage:%d:%s:%s", school,
+        return String.format(RedisKeyConstants.SCHOOL_USAGE_KEY_PATTERN, school,
                 startTime.replaceAll("[:.]", "-"),
                 endTime.replaceAll("[:.]", "-"));
     }
@@ -1076,7 +1127,7 @@ public class IoTDataServiceImpl extends ServiceImpl<IoTDeviceDataMapper, IotDevi
      * 构建历史数据缓存键
      */
     private String buildHistoricalCacheKey(int school, String startTime, String endTime) {
-        return String.format("historical:usage:%d:%s:%s", school,
+        return String.format(RedisKeyConstants.HISTORICAL_USAGE_KEY_PATTERN, school,
                 startTime.replaceAll("[:.]", "-"),
                 endTime.replaceAll("[:.]", "-"));
     }

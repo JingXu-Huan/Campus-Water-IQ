@@ -13,6 +13,8 @@ import com.ncwu.authservice.exception.DeserializationFailedException;
 import com.ncwu.authservice.factory.login.LoginStrategy;
 import com.ncwu.authservice.mapper.UserMapper;
 import com.ncwu.authservice.service.TokenHelper;
+import com.ncwu.common.constant.RedisKeyConstants;
+import com.ncwu.common.enums.UserRoleEnum;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.NonNull;
@@ -33,6 +35,9 @@ import java.util.concurrent.TimeUnit;
 @Component
 @RequiredArgsConstructor
 public class PasswordLoginStrategy implements LoginStrategy {
+
+    private static final long USER_INFO_CACHE_BASE_TTL_SECONDS = 300L;
+    private static final int USER_INFO_CACHE_JITTER_SECONDS = 60;
 
     private final List<RBloomFilter<String>> bloomFilters;
     private RBloomFilter<String> passwordBloomFilter;
@@ -60,7 +65,7 @@ public class PasswordLoginStrategy implements LoginStrategy {
             return new AuthResult(false);
         }
         //查询缓存
-        String jsonInfo = redisTemplate.opsForValue().get("UserInfo:" + uid);
+        String jsonInfo = redisTemplate.opsForValue().get(RedisKeyConstants.USER_INFO_PREFIX + uid);
         UserInfo userInfo;
         if (jsonInfo != null) {
             try {
@@ -80,8 +85,8 @@ public class PasswordLoginStrategy implements LoginStrategy {
                 return new AuthResult(false);
             } else {
                 try {
-                    redisTemplate.opsForValue().set("UserInfo:" + uid, objectMapper.writeValueAsString(user)
-                            , 300 + ThreadLocalRandom.current().nextInt(60), TimeUnit.SECONDS);
+                    redisTemplate.opsForValue().set(RedisKeyConstants.USER_INFO_PREFIX + uid, objectMapper.writeValueAsString(user),
+                            USER_INFO_CACHE_BASE_TTL_SECONDS + ThreadLocalRandom.current().nextInt(USER_INFO_CACHE_JITTER_SECONDS), TimeUnit.SECONDS);
                 } catch (JsonProcessingException e) {
                     throw new DeserializationFailedException("序列化异常");
                 }
@@ -104,7 +109,7 @@ public class PasswordLoginStrategy implements LoginStrategy {
         System.out.println("数据库哈希: [" + validPwd + "]");
         System.out.println("userType: " + userType + ", status: " + status);
         
-        if (status != 1) {
+        if (!Integer.valueOf(UserRoleEnum.STATUS_ACTIVE).equals(status)) {
             //账号不正常
             return new AuthResult(false);
         }

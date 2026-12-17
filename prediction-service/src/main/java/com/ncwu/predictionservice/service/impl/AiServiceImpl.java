@@ -3,6 +3,7 @@ package com.ncwu.predictionservice.service.impl;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ncwu.common.constant.RedisKeyConstants;
 import com.ncwu.common.domain.vo.Result;
 import com.ncwu.common.apis.iot_service.IotDataService;
 import com.ncwu.predictionservice.agent.WaterAgent;
@@ -35,16 +36,28 @@ import static com.ncwu.predictionservice.system.Prompt.waterUseSuggestion;
 @RequiredArgsConstructor
 public class AiServiceImpl implements AiService {
 
+    private static final int DUBBO_TIMEOUT_MILLIS = 10_000;
+    private static final long WATER_USAGE_SUGGESTION_TTL_MINUTES = 30L;
+    private static final long WATER_SUGGESTION_LOCK_WAIT_SECONDS = 3L;
+    private static final long WATER_SUGGESTION_LOCK_LEASE_SECONDS = 10L;
+    private static final long WATER_SUGGESTION_TTL_MINUTES = 10L;
+    private static final long DEVICE_SUGGESTION_TTL_SECONDS = 240L;
+    private static final long PREDICTION_LOGICAL_EXPIRE_MINUTES = 5L;
+    private static final long REGENERATE_LOCK_WAIT_SECONDS = 5L;
+    private static final long REGENERATE_LOCK_LEASE_SECONDS = 300L;
+    private static final double PERCENT_MULTIPLIER = 100.0;
+    private static final String DEFAULT_WATER_SAVING_TIP = "刷牙的时候记得把水龙头关掉哦";
+
     private final ChatLanguageModel chatLanguageModel;
     private final WaterAgent waterAgent;
     private final RedissonClient redissonClient;
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
 
-    @DubboReference(version = "1.0.0", timeout = 10000)
+    @DubboReference(version = "1.0.0", timeout = DUBBO_TIMEOUT_MILLIS)
     private IotDataService iotDataService;
 
-    String keyPrefix = "WaterPredictionUsage:";
+    String keyPrefix = RedisKeyConstants.WATER_PREDICTION_USAGE_PREFIX;
 
     @Override
     public Result<UsageVO> predictTomorrowWaterUsage(List<Double> usage, int campus) {
@@ -70,15 +83,16 @@ public class AiServiceImpl implements AiService {
 
     @Override
     public Result<String> suggestionOfWaterUsage() {
-        String suggestion = redisTemplate.opsForValue().get("suggestion");
+        String suggestion = redisTemplate.opsForValue().get(RedisKeyConstants.SUGGESTION);
         if (suggestion == null) {
-            RLock lock = redissonClient.getLock("suggestions");
+            RLock lock = redissonClient.getLock(RedisKeyConstants.SUGGESTIONS_LOCK);
             String response;
             try {
                 if (lock.tryLock()) {
                     response = chatLanguageModel.chat(waterUseSuggestion);
-                    redisTemplate.opsForValue().set("suggestion", response, 30, TimeUnit.MINUTES);
-                } else return Result.ok("刷牙的时候记得把水龙头关掉哦");
+                    redisTemplate.opsForValue().set(RedisKeyConstants.SUGGESTION, response,
+                            WATER_USAGE_SUGGESTION_TTL_MINUTES, TimeUnit.MINUTES);
+                } else return Result.ok(DEFAULT_WATER_SAVING_TIP);
             } catch (Exception e) {
                 throw new RuntimeException(e);
             } finally {
@@ -92,8 +106,8 @@ public class AiServiceImpl implements AiService {
 
     @Override
     public Result<String> suggestionOfWater(int score, double ph, double ch, double th) {
-        String cacheKey = "water_suggestion";
-        String lockKey = "lock:" + cacheKey;
+        String cacheKey = RedisKeyConstants.WATER_SUGGESTION;
+        String lockKey = RedisKeyConstants.LOCK_PREFIX + cacheKey;
 
         // 先尝试从缓存获取
         String cachedResult = redisTemplate.opsForValue().get(cacheKey);
@@ -104,7 +118,7 @@ public class AiServiceImpl implements AiService {
         // 获取分布式锁
         RLock lock = redissonClient.getLock(lockKey);
         try {
-            if (lock.tryLock(3, 10, TimeUnit.SECONDS)) {
+            if (lock.tryLock(WATER_SUGGESTION_LOCK_WAIT_SECONDS, WATER_SUGGESTION_LOCK_LEASE_SECONDS, TimeUnit.SECONDS)) {
                 try {
                     // 双重检查，防止其他线程已经设置了缓存
                     cachedResult = redisTemplate.opsForValue().get(cacheKey);
@@ -116,7 +130,7 @@ public class AiServiceImpl implements AiService {
                             .chat("请根据我给你提供的水质信息，作出评价并且给出建议(50字)" +
                                     "：分数：" + score + "ph" + ph + "浊度" + th + "含氯量" + ch);
                     // 缓存结果，设置10分钟过期
-                    redisTemplate.opsForValue().set(cacheKey, res, 10, TimeUnit.MINUTES);
+                    redisTemplate.opsForValue().set(cacheKey, res, WATER_SUGGESTION_TTL_MINUTES, TimeUnit.MINUTES);
                     return Result.ok(res);
                 } finally {
                     if (lock.isHeldByCurrentThread()) {
@@ -139,14 +153,15 @@ public class AiServiceImpl implements AiService {
 
     @Override
     public Result<String> suggestionOfDevice(Double data) {
-        String suggestion = redisTemplate.opsForValue().get("suggestionOfDeviceData");
+        String suggestion = redisTemplate.opsForValue().get(RedisKeyConstants.SUGGESTION_OF_DEVICE_DATA);
         if (suggestion != null) {
             return Result.ok(suggestion);
         } else {
             String res = chatLanguageModel
                     .chat("我给你一个我们系统水质合格率的数据，你来写一句带有情绪价值的评语，不超过20字。水质合格率："
-                            + data * 100 + "%");
-            redisTemplate.opsForValue().set("suggestionOfDeviceData", res, 240, TimeUnit.SECONDS);
+                            + data * PERCENT_MULTIPLIER + "%");
+            redisTemplate.opsForValue().set(RedisKeyConstants.SUGGESTION_OF_DEVICE_DATA, res,
+                    DEVICE_SUGGESTION_TTL_SECONDS, TimeUnit.SECONDS);
             return Result.ok(res);
         }
 
@@ -184,7 +199,7 @@ public class AiServiceImpl implements AiService {
 
     private Result<UsageVO> generateAndCachePrediction(List<Double> usage, int campus) {
         double predictedValue = getRes(usage);
-        UsageBO usageBO = new UsageBO(predictedValue, LocalDateTime.now().plusMinutes(5));
+        UsageBO usageBO = new UsageBO(predictedValue, LocalDateTime.now().plusMinutes(PREDICTION_LOGICAL_EXPIRE_MINUTES));
 
         try {
             redisTemplate.opsForValue().set(keyPrefix + campus, objectMapper.writeValueAsString(usageBO));
@@ -210,10 +225,10 @@ public class AiServiceImpl implements AiService {
 
     @Async
     public void regeneratePredictionAsync(int campus, List<Double> usage) {
-        String lockKey = "WaterUsage:" + campus;
+        String lockKey = RedisKeyConstants.WATER_USAGE_LOCK_PREFIX + campus;
         RLock lock = redissonClient.getLock(lockKey);
         try {
-            if (lock.tryLock(5, 300, TimeUnit.SECONDS)) {
+            if (lock.tryLock(REGENERATE_LOCK_WAIT_SECONDS, REGENERATE_LOCK_LEASE_SECONDS, TimeUnit.SECONDS)) {
                 generateAndCachePrediction(usage, campus);
             }
         } catch (InterruptedException e) {

@@ -9,6 +9,8 @@ import com.ncwu.authservice.domain.entity.User;
 import com.ncwu.authservice.factory.login.LoginStrategy;
 import com.ncwu.authservice.mapper.UserMapper;
 import com.ncwu.authservice.service.TokenHelper;
+import com.ncwu.common.constant.RedisKeyConstants;
+import com.ncwu.common.enums.UserRoleEnum;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import org.redisson.api.RBloomFilter;
@@ -61,11 +63,11 @@ public class PhoneCodeLoginStrategy implements LoginStrategy {
         Integer userType = user.getUserType();
         Integer status = user.getStatus();
         String avatar = user.getAvatar();
-        String validCode = redisTemplate.opsForValue().get("Verify:PhoneCode:" + phoneNum);
+        String validCode = redisTemplate.opsForValue().get(RedisKeyConstants.VERIFY_PHONE_CODE_PREFIX + phoneNum);
         if (validCode == null) {
             return new AuthResult(false);
         }
-        if (!code.equals(validCode) || status != 1) {
+        if (!code.equals(validCode) || !Integer.valueOf(UserRoleEnum.STATUS_ACTIVE).equals(status)) {
             return new AuthResult(false);
         }
         String token = tokenHelper.genToken(uid, nickName, userType);

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ncwu.authservice.config.oauthconfig.GitHubOAuthProperties;
 import com.ncwu.authservice.exception.GitHubOAuthException;
+import com.ncwu.common.constant.HeaderConstants;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,6 +32,12 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class GitHubOAuthService {
+
+    private static final long RETRY_MAX_ATTEMPTS = 3L;
+    private static final long RETRY_INITIAL_BACKOFF_SECONDS = 2L;
+    private static final long RETRY_MAX_BACKOFF_SECONDS = 10L;
+    private static final String GITHUB_USER_AGENT = "Campus-Water-IQ";
+    private static final String GITHUB_ACCEPT_HEADER = "application/vnd.github.v3+json";
 
     private final WebClient.Builder webClientBuilder;
     private final GitHubOAuthProperties gitHubOAuthProperties;
@@ -66,8 +73,8 @@ public class GitHubOAuthService {
                     .retrieve()
                     .bodyToMono(new ParameterizedTypeReference<Map<String, Object>>() {
                     })
-                    .retryWhen(Retry.backoff(3, Duration.ofSeconds(2))  // 重试3次，间隔2秒
-                            .maxBackoff(Duration.ofSeconds(10))        // 最大间隔10秒
+                    .retryWhen(Retry.backoff(RETRY_MAX_ATTEMPTS, Duration.ofSeconds(RETRY_INITIAL_BACKOFF_SECONDS))
+                            .maxBackoff(Duration.ofSeconds(RETRY_MAX_BACKOFF_SECONDS))
                             .doBeforeRetry(retrySignal -> 
                                 log.warn("GitHub API请求失败，正在进行第{}次重试", 
                                     retrySignal.totalRetries() + 1)))
@@ -98,9 +105,9 @@ public class GitHubOAuthService {
             String userInfoResponse = webClientBuilder.build()
                     .get()
                     .uri(gitHubOAuthProperties.getUserInfoUrl())
-                    .header("Authorization", "Bearer " + accessToken)
-                    .header("User-Agent", "Campus-Water-IQ")
-                    .header("Accept", "application/vnd.github.v3+json")
+                    .header(HeaderConstants.AUTHORIZATION, HeaderConstants.BEARER_PREFIX + accessToken)
+                    .header(HeaderConstants.USER_AGENT, GITHUB_USER_AGENT)
+                    .header(HeaderConstants.ACCEPT, GITHUB_ACCEPT_HEADER)
                     .retrieve()
                     .bodyToMono(String.class)
                     .block();
@@ -117,9 +124,9 @@ public class GitHubOAuthService {
             String emailInfoResponse = webClientBuilder.build()
                     .get()
                     .uri(gitHubOAuthProperties.getUserEmailUrl())
-                    .header("Authorization", "Bearer " + accessToken)
-                    .header("User-Agent", "Campus-Water-IQ")
-                    .header("Accept", "application/vnd.github.v3+json")
+                    .header(HeaderConstants.AUTHORIZATION, HeaderConstants.BEARER_PREFIX + accessToken)
+                    .header(HeaderConstants.USER_AGENT, GITHUB_USER_AGENT)
+                    .header(HeaderConstants.ACCEPT, GITHUB_ACCEPT_HEADER)
                     .retrieve()
                     .bodyToMono(String.class)
                     .block();

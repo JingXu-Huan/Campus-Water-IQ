@@ -4,10 +4,9 @@ import com.aliyun.oss.*;
 import com.aliyun.oss.common.auth.*;
 import com.aliyun.oss.common.comm.SignVersion;
 import com.aliyun.oss.model.Bucket;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-
-import java.util.List;
 
 /**
  * OSS SDK 快速接入示例
@@ -16,15 +15,20 @@ import java.util.List;
 @Configuration
 public class OSSConfig {
 
+    private static final String ENV_OSS_ACCESS_KEY_ID = "OSS_ACCESS_KEY_ID";
+    private static final String ENV_OSS_ACCESS_KEY_SECRET = "OSS_ACCESS_KEY_SECRET";
+
+    @Value("${aliyun.oss.region:cn-beijing}")
+    private String region;
+
+    @Value("${aliyun.oss.endpoint:oss-cn-beijing.aliyuncs.com}")
+    private String endpoint;
+
     @Bean
     public OSS getInstance() {
         // 从环境变量获取访问凭证
-        String accessKeyId = System.getenv("OSS_ACCESS_KEY_ID");
-        String accessKeySecret = System.getenv("OSS_ACCESS_KEY_SECRET");
-
-        // 设置OSS地域和Endpoint
-        String region = "cn-beijing";
-        String endpoint = "oss-cn-beijing.aliyuncs.com";
+        String accessKeyId = System.getenv(ENV_OSS_ACCESS_KEY_ID);
+        String accessKeySecret = System.getenv(ENV_OSS_ACCESS_KEY_SECRET);
 
         // 创建凭证提供者
         DefaultCredentialProvider provider = new DefaultCredentialProvider(accessKeyId, accessKeySecret);

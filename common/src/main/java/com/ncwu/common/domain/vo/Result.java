@@ -17,6 +17,9 @@ public final class Result<T> implements Serializable {
     @Serial
     private static final long serialVersionUID = 1L;
 
+    public static final String SUCCESS_CODE = "200";
+    public static final String SUCCESS_MESSAGE = "success";
+
     private String code;
     private String message;
     private T data;
@@ -25,7 +28,7 @@ public final class Result<T> implements Serializable {
     }
 
     public static <T> Result<T> ok(T data) {
-        return ok(data, "200", "success");
+        return ok(data, SUCCESS_CODE, SUCCESS_MESSAGE);
     }
 
     public static <T> Result<T> ok(T data, String code, String message) {

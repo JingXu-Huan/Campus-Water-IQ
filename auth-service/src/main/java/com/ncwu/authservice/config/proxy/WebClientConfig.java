@@ -20,6 +20,10 @@ import java.time.Duration;
 @Configuration
 public class WebClientConfig {
 
+    private static final long RESPONSE_TIMEOUT_SECONDS = 60L;
+    private static final int CONNECT_TIMEOUT_MILLIS = 30_000;
+    private static final int MAX_IN_MEMORY_SIZE_BYTES = 1024 * 1024;
+
     @Value("${http.proxy.host:}")
     private String proxyHost;
 
@@ -30,8 +34,8 @@ public class WebClientConfig {
     public WebClient.Builder webClientBuilder() {
         // 配置 HttpClient 超时时间和代理
         HttpClient httpClient = HttpClient.create()
-                .responseTimeout(Duration.ofSeconds(60))  // 响应超时 60 秒
-                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 30000);  // 连接超时 30 秒
+                .responseTimeout(Duration.ofSeconds(RESPONSE_TIMEOUT_SECONDS))
+                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, CONNECT_TIMEOUT_MILLIS);
 
         // 容器中的 127.0.0.1 只指向容器自身，代理必须显式通过环境变量配置。
         if (StringUtils.hasText(proxyHost) && proxyPort > 0) {
@@ -39,12 +43,12 @@ public class WebClientConfig {
                         .type(ProxyProvider.Proxy.HTTP)
                         .host(proxyHost)
                         .port(proxyPort)
-                        .connectTimeoutMillis(30000));
+                        .connectTimeoutMillis(CONNECT_TIMEOUT_MILLIS));
         }
         
         return WebClient.builder()
                 .clientConnector(new ReactorClientHttpConnector(httpClient))
                 .codecs(configurer ->
-                        configurer.defaultCodecs().maxInMemorySize(1024 * 1024)); // 1MB
+                        configurer.defaultCodecs().maxInMemorySize(MAX_IN_MEMORY_SIZE_BYTES));
     }
 }

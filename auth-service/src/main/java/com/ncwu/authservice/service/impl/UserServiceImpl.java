@@ -19,9 +19,11 @@ import com.ncwu.authservice.factory.signup.SignUpStrategyFactory;
 import com.ncwu.authservice.mapper.DeviceUserMapper;
 import com.ncwu.authservice.mapper.UserMapper;
 import com.ncwu.authservice.service.UserService;
+import com.ncwu.common.constant.RedisKeyConstants;
 import com.ncwu.common.domain.vo.Result;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -47,6 +49,17 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     private final OSS OSSClient;
     private final DeviceUserMapper deviceUserMapper;
 
+    private static final String AVATAR_PATH_PREFIX = "avatar/";
+
+    @Value("${aliyun.oss.bucket:jingxu}")
+    private String ossBucket;
+
+    @Value("${aliyun.oss.endpoint:oss-cn-beijing.aliyuncs.com}")
+    private String ossEndpoint;
+
+    @Value("${app.user.default-avatar:https://default-avatar-url.jpg}")
+    private String defaultAvatarUrl;
+
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
     @Override
@@ -68,15 +81,15 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         String originalFilename = file.getOriginalFilename();
         if (originalFilename != null) {
             String suffix = originalFilename.substring(originalFilename.lastIndexOf("."));
-            String fileName = "avatar/" + UUID.randomUUID() + suffix;
+            String fileName = AVATAR_PATH_PREFIX + UUID.randomUUID() + suffix;
             try {
                 InputStream inputStream = file.getInputStream();
-                OSSClient.putObject("jingxu", fileName, inputStream);
-                String url = "https://" + "jingxu" + "." + "oss-cn-beijing.aliyuncs.com" + "/" + fileName;
+                OSSClient.putObject(ossBucket, fileName, inputStream);
+                String url = "https://" + ossBucket + "." + ossEndpoint + "/" + fileName;
                 // 保存到数据库
                 boolean update = this.lambdaUpdate().eq(User::getUid, uid).set(User::getAvatar, url).update();
                 //清理缓存
-                redisTemplate.delete("UserInfo:" + uid);
+                redisTemplate.delete(RedisKeyConstants.USER_INFO_PREFIX + uid);
                 if (update) {
                     return Result.ok(true);
                 }
@@ -86,8 +99,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
             } catch (Exception e) {
                 log.error("OSS上传失败: {}", e.getMessage());
                 // 如果OSS上传失败，可以返回一个默认头像或者本地存储的路径
-                String defaultAvatar = "https://default-avatar-url.jpg";
-                boolean update = this.lambdaUpdate().eq(User::getUid, uid).set(User::getAvatar, defaultAvatar).update();
+                boolean update = this.lambdaUpdate().eq(User::getUid, uid).set(User::getAvatar, defaultAvatarUrl).update();
                 if (update) {
                     return Result.ok(true);
                 }

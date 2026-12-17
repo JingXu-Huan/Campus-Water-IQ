@@ -14,6 +14,11 @@ import java.util.Map;
 @RequiredArgsConstructor
 @DubboService(version = "1.0.0", interfaceClass = WeChatNotifyInterFace.class)
 public class WeChatNotifyService implements WeChatNotifyInterFace {
+    private static final String KEY_MSG_TYPE = "msgtype";
+    private static final String MSG_TYPE_MARKDOWN = "markdown";
+    private static final String MSG_TYPE_TEXT = "text";
+    private static final String KEY_CONTENT = "content";
+
     @Value("${wechat.webhook}")
     private String WEBHOOK_URL;
     
@@ -21,10 +26,10 @@ public class WeChatNotifyService implements WeChatNotifyInterFace {
 
     public void sendMdText(String deviceCode, String level, String desc, String time, String suggestion) {
         Map<String, Object> body = new HashMap<>();
-        body.put("msgtype", "markdown");
+        body.put(KEY_MSG_TYPE, MSG_TYPE_MARKDOWN);
         Map<String, String> markdown = new HashMap<>();
         markdown.put(
-                "content",
+                KEY_CONTENT,
                 String.format(
                         """
                                 ### 🚨 设备告警通知
@@ -44,7 +49,7 @@ public class WeChatNotifyService implements WeChatNotifyInterFace {
                         suggestion
                 )
         );
-        body.put("markdown", markdown);
+        body.put(MSG_TYPE_MARKDOWN, markdown);
 
         restTemplate.postForObject(WEBHOOK_URL, body, String.class);
     }
@@ -52,12 +57,12 @@ public class WeChatNotifyService implements WeChatNotifyInterFace {
     @Override
     public void sendText(String content) {
         Map<String, Object> body = new HashMap<>();
-        body.put("msgtype", "text");
+        body.put(KEY_MSG_TYPE, MSG_TYPE_TEXT);
 
         Map<String, String> text = new HashMap<>();
-        text.put("content", content);
+        text.put(KEY_CONTENT, content);
 
-        body.put("text", text);
+        body.put(MSG_TYPE_TEXT, text);
         restTemplate.postForObject(WEBHOOK_URL, body, String.class);
     }
 

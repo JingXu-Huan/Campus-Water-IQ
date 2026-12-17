@@ -15,6 +15,8 @@ import com.ncwu.authservice.factory.login.LoginStrategy;
 import com.ncwu.authservice.mapper.UserMapper;
 import com.ncwu.authservice.service.GitHubOAuthService;
 import com.ncwu.authservice.service.TokenHelper;
+import com.ncwu.common.constant.RedisKeyConstants;
+import com.ncwu.common.enums.UserRoleEnum;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -24,6 +26,7 @@ import org.springframework.stereotype.Component;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
+import static com.ncwu.authservice.util.Utils.genOAuthPassword;
 import static com.ncwu.authservice.util.Utils.genUid;
 
 /**
@@ -97,12 +100,15 @@ public class GitHubLoginStrategy implements LoginStrategy {
         }
     }
 
+    private static final long OAUTH_USER_CACHE_BASE_TTL_SECONDS = 300L;
+    private static final int OAUTH_USER_CACHE_JITTER_SECONDS = 30;
+
     /**
      * 根据 GitHub ID查找用户
      */
     private User findUserByGithubId(String githubId) {
         // 先查询缓存
-        String userInfo = redisTemplate.opsForValue().get("UserInfo:GitHub:" + githubId);
+        String userInfo = redisTemplate.opsForValue().get(RedisKeyConstants.USER_INFO_GITHUB_PREFIX + githubId);
         if (userInfo != null) {
             try {
                 UserInfo info = objectMapper.readValue(userInfo, UserInfo.class);
@@ -130,8 +136,8 @@ public class GitHubLoginStrategy implements LoginStrategy {
             );
             try {
                 String jsonInfo = objectMapper.writeValueAsString(info);
-                redisTemplate.opsForValue().set("UserInfo:GitHub:" + githubId, jsonInfo,
-                        300 + ThreadLocalRandom.current().nextInt(30), TimeUnit.SECONDS);
+                redisTemplate.opsForValue().set(RedisKeyConstants.USER_INFO_GITHUB_PREFIX + githubId, jsonInfo,
+                        OAUTH_USER_CACHE_BASE_TTL_SECONDS + ThreadLocalRandom.current().nextInt(OAUTH_USER_CACHE_JITTER_SECONDS), TimeUnit.SECONDS);
             } catch (JsonProcessingException e) {
                 log.error("序列化GitHub用户缓存失败", e);
             }
@@ -154,11 +160,11 @@ public class GitHubLoginStrategy implements LoginStrategy {
             newUser.setPhoneNum(null);
             newUser.setGithubId(githubUser.getId().toString());
             //生成Uid并保存
-            newUser.setUid(genUid(1));
-            newUser.setUserType(1); // 普通用户
-            newUser.setStatus(1);   // 正常状态
+            newUser.setUid(genUid(UserRoleEnum.CODE_USER));
+            newUser.setUserType(UserRoleEnum.CODE_USER); // 普通用户
+            newUser.setStatus(UserRoleEnum.STATUS_ACTIVE);   // 正常状态
             // 生成OAuth用户的随机密码
-            String randomPassword = generateOAuthPassword();
+            String randomPassword = genOAuthPassword();
             newUser.setPassword(passwordEncoder.encode(randomPassword));
             // 保存用户到数据库
             int result = userMapper.insert(newUser);
@@ -177,27 +183,13 @@ public class GitHubLoginStrategy implements LoginStrategy {
     }
 
     /**
-     * 生成OAuth用户的随机密码
-     */
-    private String generateOAuthPassword() {
-        // 生成24位强密码：包含大小写字母、数字和特殊字符
-        String chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*";
-        StringBuilder password = new StringBuilder();
-        ThreadLocalRandom random = ThreadLocalRandom.current();
-        for (int i = 0; i < 24; i++) {
-            password.append(chars.charAt(random.nextInt(chars.length())));
-        }
-        return "OAUTH_" + password;
-    }
-
-    /**
      * 认证用户并生成令牌
      */
     private AuthResult authenticateUser(User user) {
         String uid = user.getUid();
         String nickName = user.getNickName();
         Integer status = user.getStatus();
-        if (status != 1) {
+        if (!Integer.valueOf(UserRoleEnum.STATUS_ACTIVE).equals(status)) {
             log.warn("用户 {} 状态异常: {}", uid, status);
             return new AuthResult(false);
         }

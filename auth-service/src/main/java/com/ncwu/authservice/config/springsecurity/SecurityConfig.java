@@ -1,5 +1,6 @@
 package com.ncwu.authservice.config.springsecurity;
 
+import com.ncwu.common.constant.HeaderConstants;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -78,13 +79,14 @@ public class SecurityConfig {
         protected void doFilterInternal(HttpServletRequest request, @NonNull HttpServletResponse response,
                                         @NonNull FilterChain filterChain)
                 throws ServletException, IOException {
-            String userId = request.getHeader("X-User-Id");
-            String userRole = request.getHeader("X-User-Role");
+            String userId = request.getHeader(HeaderConstants.X_USER_ID);
+            String userRole = request.getHeader(HeaderConstants.X_USER_ROLE);
             if (userId != null) {
                 UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(
                         userId,
                         null,
-                        List.of(new SimpleGrantedAuthority("ROLE_" + (userRole != null ? userRole : "USER")))
+                        List.of(new SimpleGrantedAuthority(
+                                HeaderConstants.ROLE_PREFIX + (userRole != null ? userRole : HeaderConstants.DEFAULT_ROLE_NAME)))
                 );
                 SecurityContextHolder.getContext().setAuthentication(auth);
             }

@@ -2,6 +2,7 @@ package com.ncwu.iotdevice.interceptor;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.ncwu.common.annotation.RequireRole;
+import com.ncwu.common.constant.HeaderConstants;
 import com.ncwu.common.domain.vo.Result;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -41,8 +42,8 @@ public class RoleInterceptor implements HandlerInterceptor {
         }
 
         // 获取请求头中的用户信息（网关传递）
-        String userId = request.getHeader("X-User-Id");
-        String userRoleStr = request.getHeader("X-User-Role");
+        String userId = request.getHeader(HeaderConstants.X_USER_ID);
+        String userRoleStr = request.getHeader(HeaderConstants.X_USER_ROLE);
 
         // 没有登录信息 → 拒绝
         if (userId == null || userRoleStr == null) {
@@ -82,14 +83,14 @@ public class RoleInterceptor implements HandlerInterceptor {
     }
 
     private void writeUnauthorized(HttpServletResponse response, String msg) throws Exception {
-        response.setStatus(401);
-        response.setContentType("application/json;charset=UTF-8");
-        response.getWriter().write(objectMapper.writeValueAsString(Result.fail(401, msg)));
+        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        response.setContentType(HeaderConstants.APPLICATION_JSON_UTF8);
+        response.getWriter().write(objectMapper.writeValueAsString(Result.fail(HttpServletResponse.SC_UNAUTHORIZED, msg)));
     }
 
     private void writeForbidden(HttpServletResponse response, String msg) throws Exception {
-        response.setStatus(403);
-        response.setContentType("application/json;charset=UTF-8");
-        response.getWriter().write(objectMapper.writeValueAsString(Result.fail(403, msg)));
+        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+        response.setContentType(HeaderConstants.APPLICATION_JSON_UTF8);
+        response.getWriter().write(objectMapper.writeValueAsString(Result.fail(HttpServletResponse.SC_FORBIDDEN, msg)));
     }
 }

@@ -1,6 +1,8 @@
 package com.ncwu.iotdevice.service.impl;
 
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.ncwu.common.Constants.DeviceStatus;
+import com.ncwu.common.constant.RedisKeyConstants;
 import com.ncwu.common.domain.vo.Result;
 import com.ncwu.common.enums.ErrorCode;
 import com.ncwu.common.enums.SuccessCode;
@@ -42,15 +44,26 @@ import static com.ncwu.iotdevice.utils.Utils.keep3;
 public class VirtualWaterQualityDeviceServiceImpl extends ServiceImpl<DeviceMapper, VirtualDevice>
         implements VirtualWaterQualityDeviceService {
 
+    private static final int WORKER_POOL_SIZE = 10;
+    private static final int MIN_SCHEDULER_POOL_SIZE = 5;
+    private static final int DEVICES_PER_SCHEDULER_THREAD = 100;
+    private static final String FLAG_ENABLED = "1";
+    private static final String FLAG_DISABLED = "0";
+    private static final int SEASON_SPRING = 1;
+    private static final int SEASON_SUMMER = 2;
+    private static final int SEASON_AUTUMN = 3;
+    private static final double CHLORINE_TURBIDITY_FACTOR = 0.2;
+    private static final int MILLIS_PER_SECOND = 1000;
+
     private final Set<String> runningDevices = ConcurrentHashMap.newKeySet();
 
-    final String deviceStatusPrefix = "cache:device:status:";
+    final String deviceStatusPrefix = RedisKeyConstants.CACHE_DEVICE_STATUS_PREFIX;
 
     //存储设备上报时间戳，以便和心跳对齐
     private final ConcurrentHashMap<String, Long> reportTime = new ConcurrentHashMap<>();
 
-    //开大小为5的线程池
-    final ExecutorService pool = Executors.newFixedThreadPool(10);
+    //工作线程池
+    final ExecutorService pool = Executors.newFixedThreadPool(WORKER_POOL_SIZE);
 
     //设备是否已经完成了初始化
     @Setter
@@ -66,12 +79,12 @@ public class VirtualWaterQualityDeviceServiceImpl extends ServiceImpl<DeviceMapp
 
     @PostConstruct
     void init() {
-        Long size = redisTemplate.opsForSet().size("device:sensor");
+        Long size = redisTemplate.opsForSet().size(RedisKeyConstants.DEVICE_SENSOR);
         if (size == null) {
             throw new DeviceRegisterException("请先初始化设备");
         }
         scheduler = Executors.newScheduledThreadPool(
-                Math.max(5, (int) (this.count() / 100)),
+                Math.max(MIN_SCHEDULER_POOL_SIZE, (int) (this.count() / DEVICES_PER_SCHEDULER_THREAD)),
                 Thread.ofVirtual().factory());
     }
 
@@ -80,7 +93,7 @@ public class VirtualWaterQualityDeviceServiceImpl extends ServiceImpl<DeviceMapp
         if (!isInit) {
             return Result.fail(ErrorCode.DEVICE_ERROR.code(), ErrorCode.DEVICE_INIT_ERROR.message());
         }
-        Long size1 = redisTemplate.opsForSet().size("device:sensor");
+        Long size1 = redisTemplate.opsForSet().size(RedisKeyConstants.DEVICE_SENSOR);
         if (size1 == null) {
             return Result.fail(ErrorCode.UNKNOWN.code(), ErrorCode.UNKNOWN.message());
         }
@@ -89,7 +102,7 @@ public class VirtualWaterQualityDeviceServiceImpl extends ServiceImpl<DeviceMapp
             return Result.fail(ErrorCode.DEVICE_DEVICE_RUNNING_NOW_ERROR.code(),
                     ErrorCode.DEVICE_DEVICE_RUNNING_NOW_ERROR.message());
         }
-        Set<String> ids = redisTemplate.opsForSet().members("device:sensor");
+        Set<String> ids = redisTemplate.opsForSet().members(RedisKeyConstants.DEVICE_SENSOR);
         if (ids == null) {
             return Result.fail(ErrorCode.UNKNOWN.code(), ErrorCode.UNKNOWN.message());
         }
@@ -103,7 +116,7 @@ public class VirtualWaterQualityDeviceServiceImpl extends ServiceImpl<DeviceMapp
             this.lambdaUpdate()
                     .in(VirtualDevice::getDeviceCode, ids)
                     .eq(VirtualDevice::getIsRunning, false)
-                    .set(VirtualDevice::getStatus, "online")
+                    .set(VirtualDevice::getStatus, DeviceStatus.ONLINE)
                     .set(VirtualDevice::getIsRunning, true).update();
         });
         //递归上报数据
@@ -113,7 +126,7 @@ public class VirtualWaterQualityDeviceServiceImpl extends ServiceImpl<DeviceMapp
         log.info("成功开启{}台设备的数据流", ids.size());
         runningDevices.addAll(ids);
         //可以受检
-        redisTemplate.opsForValue().set("WaterQualityChecked", "1");
+        redisTemplate.opsForValue().set(RedisKeyConstants.SIM_WATER_QUALITY_CHECKED, FLAG_ENABLED);
         return Result.ok(SuccessCode.DEVICE_OPEN_SUCCESS.getCode(),
                 SuccessCode.DEVICE_OPEN_SUCCESS.getMessage());
     }
@@ -129,7 +142,7 @@ public class VirtualWaterQualityDeviceServiceImpl extends ServiceImpl<DeviceMapp
         //更新数据库状态,异步执行
         pool.submit(() -> {
             this.lambdaUpdate().in(VirtualDevice::getDeviceCode, ids)
-                    .set(VirtualDevice::getStatus, "online")
+                    .set(VirtualDevice::getStatus, DeviceStatus.ONLINE)
                     .set(VirtualDevice::getIsRunning, true);
         });
         //删除缓存
@@ -142,7 +155,7 @@ public class VirtualWaterQualityDeviceServiceImpl extends ServiceImpl<DeviceMapp
     @Override
     public Result<String> stopAll() {
         //停止受检
-        redisTemplate.opsForValue().set("WaterQualityChecked", "0");
+        redisTemplate.opsForValue().set(RedisKeyConstants.SIM_WATER_QUALITY_CHECKED, FLAG_DISABLED);
         runningDevices.clear();
         //立即停止未进行的调度任务，正在运行的调度任务将再下一次上报时停止。
         deviceTasks.forEach((id, future) -> {
@@ -165,7 +178,7 @@ public class VirtualWaterQualityDeviceServiceImpl extends ServiceImpl<DeviceMapp
         pool.submit(() -> {
             lambdaUpdate()
                     .in(VirtualDevice::getDeviceCode, ids)
-                    .set(VirtualDevice::getStatus, "offline")
+                    .set(VirtualDevice::getStatus, DeviceStatus.OFFLINE)
                     .set(VirtualDevice::getIsRunning, false)
                     .update();
         });
@@ -253,19 +266,19 @@ public class VirtualWaterQualityDeviceServiceImpl extends ServiceImpl<DeviceMapp
     private void processSingleDevice(String deviceId) {
         WaterQualityDataBo dataBo = new WaterQualityDataBo();
         dataBo.setTimeStamp(LocalDateTime.now());
-        dataBo.setDevice(2);
+        dataBo.setDevice(DeviceStatus.DEVICE_TYPE_WATER_QUALITY);
         dataBo.setDeviceId(deviceId);
-        int season = Integer.parseInt(Objects.requireNonNull(redisTemplate.opsForValue().get("Season")));
+        int season = Integer.parseInt(Objects.requireNonNull(redisTemplate.opsForValue().get(RedisKeyConstants.SIM_SEASON)));
         double ph, turbidity, chlorine;
-        if (season == 1) {
+        if (season == SEASON_SPRING) {
             ph = ThreadLocalRandom.current().nextDouble(6.8, 7.2);
             turbidity = ThreadLocalRandom.current().nextDouble(0.3, 0.6);
             chlorine = ThreadLocalRandom.current().nextDouble(0.3, 0.45);
-        } else if (season == 2) {
+        } else if (season == SEASON_SUMMER) {
             ph = ThreadLocalRandom.current().nextDouble(7.2, 7.8);
             turbidity = ThreadLocalRandom.current().nextDouble(0.4, 0.7);
             chlorine = ThreadLocalRandom.current().nextDouble(0.4, 0.7);
-        } else if (season == 3) {
+        } else if (season == SEASON_AUTUMN) {
             ph = ThreadLocalRandom.current().nextDouble(7.0, 7.5);
             turbidity = ThreadLocalRandom.current().nextDouble(0.2, 0.4);
             chlorine = ThreadLocalRandom.current().nextDouble(0.3, 0.45);
@@ -276,8 +289,8 @@ public class VirtualWaterQualityDeviceServiceImpl extends ServiceImpl<DeviceMapp
         }
         dataBo.setPh(keep3(ph));
         dataBo.setTurbidity(keep3(turbidity));
-        dataBo.setChlorine(keep3(chlorine + turbidity * 0.2));
-        dataBo.setStatus("normal");
+        dataBo.setChlorine(keep3(chlorine + turbidity * CHLORINE_TURBIDITY_FACTOR));
+        dataBo.setStatus(DeviceStatus.NORMAL);
         sendData(dataBo);
     }
 
@@ -296,8 +309,8 @@ public class VirtualWaterQualityDeviceServiceImpl extends ServiceImpl<DeviceMapp
      * 单独开一个心跳任务
      */
     private void startHeartbeat(String deviceId) {
-        int time = Integer.parseInt(serverConfig.getWaterQualityReportFrequency()) / 1000;
-        int offset = Integer.parseInt(serverConfig.getWaterQualityReportTimeOffset()) / 1000;
+        int time = Integer.parseInt(serverConfig.getWaterQualityReportFrequency()) / MILLIS_PER_SECOND;
+        int offset = Integer.parseInt(serverConfig.getWaterQualityReportTimeOffset()) / MILLIS_PER_SECOND;
         scheduler.scheduleAtFixedRate(() -> {
             long now = System.currentTimeMillis();
             Long lastReportTime = this.reportTime.get(deviceId);
@@ -323,8 +336,8 @@ public class VirtualWaterQualityDeviceServiceImpl extends ServiceImpl<DeviceMapp
      */
     private boolean isDeviceOnline(String deviceId) {
         //先查询缓存
-        String s = redisTemplate.opsForValue().get("device:OffLine:" + deviceId);
-        String status = "online";
+        String s = redisTemplate.opsForValue().get(RedisKeyConstants.DEVICE_OFFLINE_PREFIX + deviceId);
+        String status = DeviceStatus.ONLINE;
         if (s != null) {
             VirtualDevice device = this.lambdaQuery().eq(VirtualDevice::getDeviceCode, deviceId)
                     .one();
@@ -332,6 +345,6 @@ public class VirtualWaterQualityDeviceServiceImpl extends ServiceImpl<DeviceMapp
                 status = device.getStatus();
             }
         }
-        return status.startsWith("online");
+        return status.startsWith(DeviceStatus.ONLINE);
     }
 }

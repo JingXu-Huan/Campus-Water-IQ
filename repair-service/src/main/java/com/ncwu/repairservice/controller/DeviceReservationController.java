@@ -21,12 +21,14 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/ai")
 @RequiredArgsConstructor
 public class DeviceReservationController {
+    private static final String CHAT_TYPE_SERVICE = "service";
+
     public final ChatClient serviceChatClient;
     public final ChatHistoryRepository chatHistoryRepository;
     @RequestMapping("/service")
     public String service(String prompt, String chatId) {
         // 1.保存会话id
-        chatHistoryRepository.save("service", chatId);
+        chatHistoryRepository.save(CHAT_TYPE_SERVICE, chatId);
         // 2.请求模型
         return serviceChatClient.prompt()
                 .user(prompt)

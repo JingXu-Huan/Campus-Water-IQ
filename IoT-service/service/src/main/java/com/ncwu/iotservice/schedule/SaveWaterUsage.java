@@ -1,6 +1,7 @@
 package com.ncwu.iotservice.schedule;
 
 import com.ncwu.common.domain.vo.Result;
+import com.ncwu.common.enums.CampusEnum;
 import com.ncwu.iotservice.config.ServiceConfig;
 import com.ncwu.iotservice.entity.WaterUsageRecord;
 import com.ncwu.iotservice.mapper.WaterUsageRecordMapper;
@@ -29,6 +30,10 @@ import static com.ncwu.iotservice.util.DataFormatUtils.getDateFormatBo;
 @Component
 @RequiredArgsConstructor
 public class SaveWaterUsage {
+    private static final int SCHEDULER_POOL_SIZE = 10;
+    private static final int DAILY_SAVE_HOUR = 23;
+    private static final int DAILY_SAVE_MINUTE = 59;
+
     private final WaterUsageRecordMapper waterUsageRecordMapper;
     private final IoTDataService ioTDataService;
     private final ServiceConfig serviceConfig;
@@ -44,7 +49,7 @@ public class SaveWaterUsage {
     @PostConstruct
     public void init() {
         //使用虚拟线程
-        scheduler = Executors.newScheduledThreadPool(10, Thread.ofVirtual().factory());
+        scheduler = Executors.newScheduledThreadPool(SCHEDULER_POOL_SIZE, Thread.ofVirtual().factory());
         // 启动定时任务
         run();
     }
@@ -58,9 +63,9 @@ public class SaveWaterUsage {
         String currentDate = now.toLocalDate().toString();
         
         // 23:59执行每日保存任务，且当天未执行过
-        if (now.getHour() == 23 && now.getMinute() == 59 && !currentDate.equals(lastExecutionDate)) {
+        if (now.getHour() == DAILY_SAVE_HOUR && now.getMinute() == DAILY_SAVE_MINUTE && !currentDate.equals(lastExecutionDate)) {
             log.info("开始执行每日用水量保存任务...");
-            for (int i = 1; i <= 3; i++) {
+            for (int i = CampusEnum.MIN_CODE; i <= CampusEnum.MAX_CODE; i++) {
                 saveSchoolUsage(i, sum, now);
             }
             log.info("每日用水量保存任务执行完成");
@@ -68,7 +73,7 @@ public class SaveWaterUsage {
             lastExecutionDate = currentDate;
         }
         int saveTimeInterval = serviceConfig.getSaveTimeInterval();
-        for (int j = 1; j <= 3; j++) {
+        for (int j = CampusEnum.MIN_CODE; j <= CampusEnum.MAX_CODE; j++) {
             // 只查询最近 saveTimeInterval 分钟的数据,前一个时间段我们已经查过了
             LocalDateTime startTime = now.minusMinutes(saveTimeInterval);
             IoTDataServiceImpl.DateFormatBo dateFormatBo = getDateFormatBo(startTime, now);

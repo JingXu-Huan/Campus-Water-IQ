@@ -1,6 +1,7 @@
 package com.ncwu.iotdevice.service.impl;
 
 import com.ncwu.common.apis.BloomFilterService;
+import com.ncwu.common.constant.RedisKeyConstants;
 import lombok.RequiredArgsConstructor;
 import org.apache.dubbo.config.annotation.DubboService;
 import org.redisson.api.RBloomFilter;
@@ -23,14 +24,14 @@ public class BloomFilterServiceImpl implements BloomFilterService {
 
     @Override
     public boolean mightContains(List<String> ids) {
-        RBloomFilter<String> bloomFilter = redissonClient.getBloomFilter("device:bloom");
+        RBloomFilter<String> bloomFilter = redissonClient.getBloomFilter(RedisKeyConstants.DEVICE_BLOOM);
         long contains = bloomFilter.contains(ids);
         return contains == ids.size();
     }
 
     @Override
     public boolean add(List<String> ids) {
-        RBloomFilter<String> bloomFilter = redissonClient.getBloomFilter("device:bloom");
+        RBloomFilter<String> bloomFilter = redissonClient.getBloomFilter(RedisKeyConstants.DEVICE_BLOOM);
         return ids.size()==bloomFilter.add(ids);
     }
 }

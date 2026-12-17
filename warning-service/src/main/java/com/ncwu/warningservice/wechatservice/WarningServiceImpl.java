@@ -3,6 +3,7 @@ package com.ncwu.warningservice.wechatservice;
 
 import com.ncwu.common.domain.IotDeviceEvent;
 import com.ncwu.common.domain.vo.Result;
+import com.ncwu.common.enums.ErrorCode;
 import com.ncwu.warningservice.mapper.DeviceReservationMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -22,7 +23,7 @@ public class WarningServiceImpl implements WarningService {
     public Result<Boolean> reWarning(String id) {
         IotDeviceEvent iotDeviceEvent = deviceReservationMapper.selectById(id);
         if (iotDeviceEvent == null) {
-            return Result.fail(false, "404", "告警事件不存在");
+            return Result.fail(false, ErrorCode.NOT_FOUND.code(), "告警事件不存在");
         }
         weChatNotifyService.sendMdText(
                 iotDeviceEvent.getDeviceCode(),

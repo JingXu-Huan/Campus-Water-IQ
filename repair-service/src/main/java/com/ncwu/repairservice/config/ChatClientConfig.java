@@ -14,11 +14,13 @@ import static com.ncwu.repairservice.constants.SystemConstants.REPAIR_SERVICE_SY
 
 @Configuration
 public class ChatClientConfig {
+    private static final int MAX_MEMORY_MESSAGES = 100;
+
     @Bean
     public ChatMemory chatMemory() {
         return MessageWindowChatMemory
                 .builder()
-                .maxMessages(100)
+                .maxMessages(MAX_MEMORY_MESSAGES)
                 .build();
     }
     @Bean

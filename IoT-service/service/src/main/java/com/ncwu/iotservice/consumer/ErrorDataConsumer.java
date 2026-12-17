@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ncwu.common.constant.MqTopicConstants;
 import com.ncwu.common.domain.bo.ErrorDataMessageBO;
 import com.ncwu.common.domain.IotDeviceEvent;
 import com.ncwu.iotservice.exception.DeserializationFailedException;
@@ -25,8 +26,11 @@ import java.time.format.DateTimeFormatter;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-@RocketMQMessageListener(topic = "ErrorData", consumerGroup = "ErrorDataGroup")
+@RocketMQMessageListener(topic = MqTopicConstants.ERROR_DATA, consumerGroup = MqTopicConstants.ERROR_DATA_GROUP)
 public class ErrorDataConsumer implements RocketMQListener<String> {
+
+    private static final long ALERT_DEDUP_WINDOW_MINUTES = 30L;
+    private static final String SQL_LIMIT_ONE = "limit 1";
 
     private final IoTDeviceEventMapper ioTDeviceEventMapper;
     private final ObjectMapper objectMapper;
@@ -48,7 +52,7 @@ public class ErrorDataConsumer implements RocketMQListener<String> {
                 .eq(IotDeviceEvent::getEventLevel, errorDataMessageBO.getLevel())
                 .eq(IotDeviceEvent::getEventDesc, errorDataMessageBO.getDesc())
                 .orderByDesc(IotDeviceEvent::getEventTime)
-                .last("limit 1");
+                .last(SQL_LIMIT_ONE);
         //查找最近一条告警信息
         IotDeviceEvent preEvent = ioTDeviceEventMapper.selectOne(eq);
         if (preEvent == null) {
@@ -60,7 +64,7 @@ public class ErrorDataConsumer implements RocketMQListener<String> {
         LocalDateTime eventTime = preEvent.getEventTime();
         Long id = preEvent.getId();
         //如果当前告警事件与数据库最新数据的时差超过30分钟，则插入一条新告警，将它的 ParentId 指向上一条
-        if (eventTime.isBefore(LocalDateTime.now().minusMinutes(30))) {
+        if (eventTime.isBefore(LocalDateTime.now().minusMinutes(ALERT_DEDUP_WINDOW_MINUTES))) {
             IotDeviceEvent iotDeviceEvent = new IotDeviceEvent();
             generateDTO(iotDeviceEvent, errorDataMessageBO);
             //设置它的前驱

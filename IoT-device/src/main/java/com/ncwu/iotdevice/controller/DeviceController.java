@@ -2,9 +2,13 @@ package com.ncwu.iotdevice.controller;
 
 
 import com.ncwu.common.annotation.RequireRole;
+import com.ncwu.common.constant.RedisKeyConstants;
+import com.ncwu.common.constant.RegexConstants;
+import com.ncwu.common.constant.WaterThresholdConstants;
 import com.ncwu.common.domain.vo.Result;
 import com.ncwu.common.enums.ErrorCode;
 import com.ncwu.common.enums.SuccessCode;
+import com.ncwu.common.enums.UserRoleEnum;
 import com.ncwu.common.domain.dto.IdsDTO;
 import com.ncwu.iotdevice.exception.DeviceRegisterException;
 import com.ncwu.iotdevice.config.ServerConfig;
@@ -37,6 +41,16 @@ import java.util.Objects;
 @RequiredArgsConstructor
 public class DeviceController {
 
+    private static final String FLAG_ENABLED = "1";
+    private static final int CAMPUS_COUNT = 3;
+    private static final int DEFAULT_EDUCATION_START = 1;
+    private static final int DEFAULT_EXPERIMENT_START = 3;
+    private static final int DEFAULT_DORMITORY_START = 4;
+    private static final int DEFAULT_TOTAL_BUILDINGS = 6;
+    private static final int DEFAULT_FLOORS = 6;
+    private static final int DEFAULT_ROOMS = 10;
+    private static final int DEFAULT_SEASON = 1;
+
     private final VirtualMeterDeviceService virtualMeterDeviceService;
     private final VirtualWaterQualityDeviceService virtualWaterQualityDeviceService;
     private final Utils utils;
@@ -54,14 +68,14 @@ public class DeviceController {
      * @param experimentBuildings 实验楼宇的数量
      */
     @GetMapping("/init")
-    @RequireRole(value = {3}, names = {"管理员"})
+    @RequireRole(value = {UserRoleEnum.CODE_ADMIN}, names = {"管理员"})
     public Result<String> start(@Min(1) @Max(33) @RequestParam(defaultValue = "1") int dormitoryBuildings,
                                 @Min(1) @Max(30) @RequestParam(defaultValue = "1") int educationBuildings,
                                 @Min(1) @Max(30) @RequestParam(defaultValue = "1") int experimentBuildings,
                                 @Min(1) @Max(99) @RequestParam(defaultValue = "1") int floors,
                                 @Min(1) @Max(999) @RequestParam(defaultValue = "10") int rooms) throws InterruptedException {
         int totalBuildings = dormitoryBuildings + educationBuildings + experimentBuildings;
-        if (3 * totalBuildings * floors * rooms > 100000) {
+        if (CAMPUS_COUNT * totalBuildings * floors * rooms > WaterThresholdConstants.MAX_SIM_DEVICE_COUNT) {
             throw new DeviceRegisterException("开启设备数量超过系统10万上限,请调整。");
         }
         return virtualMeterDeviceService.init(totalBuildings, floors, rooms, dormitoryBuildings, educationBuildings, experimentBuildings);
@@ -78,7 +92,7 @@ public class DeviceController {
      * @author 景旭
      */
     @GetMapping("/timeChange")
-    @RequireRole(value = {3}, names = {"管理员"})
+    @RequireRole(value = {UserRoleEnum.CODE_ADMIN}, names = {"管理员"})
     public Result<String> changeTime(@Min(0) @Max(86400) int time) {
         return virtualMeterDeviceService.changeTime(time);
     }
@@ -96,7 +110,7 @@ public class DeviceController {
      * @author 景旭
      */
     @GetMapping("/seasonChange")
-    @RequireRole(value = {3}, names = {"管理员"})
+    @RequireRole(value = {UserRoleEnum.CODE_ADMIN}, names = {"管理员"})
     public Result<String> changeSeason(@Min(1) @Max(4) int season) {
         return virtualMeterDeviceService.changeSeason(season);
     }
@@ -106,7 +120,7 @@ public class DeviceController {
      * 重置全部设备
      */
     @GetMapping("/destroyAll")
-    @RequireRole(value = {3}, names = {"管理员"})
+    @RequireRole(value = {UserRoleEnum.CODE_ADMIN}, names = {"管理员"})
     public Result<String> destroyAllMeters() {
         Result<String> result = virtualWaterQualityDeviceService.destroyAll();
         Result<String> result1 = virtualMeterDeviceService.destroyAll();
@@ -129,7 +143,7 @@ public class DeviceController {
     @PostMapping("/status")
     public Result<Map<String, String>> checkDeviceStatus(@NotNull @RequestBody @Valid IdsDTO ids) {
         List<@NotBlank(message = "设备ID不能为空") @Pattern(
-                regexp = "^[12][1-3](0[1-9]|[1-9][0-9])(0[1-9]|[1-9][0-9])(00[1-9]|0[1-9][0-9]|[1-9][0-9]{2})$",
+                regexp = RegexConstants.DEVICE_ID_REGEX,
                 message = "设备ID格式错误"
         ) String> list = ids.getIds();
         if (utils.hasInvalidDevice(list)) {
@@ -143,7 +157,7 @@ public class DeviceController {
      * 设置模拟模式 支持：leaking、burstPipe、normal三种模式
      */
     @GetMapping("/changeModel")
-    @RequireRole(value = {3}, names = {"管理员"})
+    @RequireRole(value = {UserRoleEnum.CODE_ADMIN}, names = {"管理员"})
     public Result<String> changeModel(@NotNull @NotBlank String mode) {
         return virtualMeterDeviceService.changeMode(mode);
     }
@@ -161,8 +175,8 @@ public class DeviceController {
      */
     @GetMapping("/isInit")
     public Result<Boolean> isInit() {
-        String isInit = stringRedisTemplate.opsForValue().get("isInit");
-        return Result.ok("1".equals(isInit));
+        String isInit = stringRedisTemplate.opsForValue().get(RedisKeyConstants.SIM_IS_INIT);
+        return Result.ok(FLAG_ENABLED.equals(isInit));
     }
 
     /**
@@ -171,12 +185,12 @@ public class DeviceController {
      */
     @GetMapping("/taskStatus")
     public Result<TaskStatusVO> getTaskStatus() {
-        String meterChecked = stringRedisTemplate.opsForValue().get("MeterChecked");
-        String waterQualityChecked = stringRedisTemplate.opsForValue().get("WaterQualityChecked");
+        String meterChecked = stringRedisTemplate.opsForValue().get(RedisKeyConstants.SIM_METER_CHECKED);
+        String waterQualityChecked = stringRedisTemplate.opsForValue().get(RedisKeyConstants.SIM_WATER_QUALITY_CHECKED);
 
         TaskStatusVO status = new TaskStatusVO();
-        status.setMeterRunning("1".equals(meterChecked));
-        status.setSensorRunning("1".equals(waterQualityChecked));
+        status.setMeterRunning(FLAG_ENABLED.equals(meterChecked));
+        status.setSensorRunning(FLAG_ENABLED.equals(waterQualityChecked));
         return Result.ok(status);
     }
 
@@ -241,17 +255,17 @@ public class DeviceController {
     public Result<BuildingConfigVO> getBuildingConfig() {
         try {
             // 从 Redis 获取配置
-            String eduEndStr = stringRedisTemplate.opsForValue().get("device:educationBuildings");
-            String expEndStr = stringRedisTemplate.opsForValue().get("device:experimentBuildings");
-            String totalBuildings = stringRedisTemplate.opsForValue().get("TotalBuildings");
-            String floorsStr = stringRedisTemplate.opsForValue().get("Floors");
-            String roomsStr = stringRedisTemplate.opsForValue().get("Rooms");
+            String eduEndStr = stringRedisTemplate.opsForValue().get(RedisKeyConstants.DEVICE_EDUCATION_BUILDINGS);
+            String expEndStr = stringRedisTemplate.opsForValue().get(RedisKeyConstants.DEVICE_EXPERIMENT_BUILDINGS);
+            String totalBuildings = stringRedisTemplate.opsForValue().get(RedisKeyConstants.SIM_TOTAL_BUILDINGS);
+            String floorsStr = stringRedisTemplate.opsForValue().get(RedisKeyConstants.SIM_FLOORS);
+            String roomsStr = stringRedisTemplate.opsForValue().get(RedisKeyConstants.SIM_ROOMS);
 
             // 使用默认值
-            int educationEnd = eduEndStr != null ? Integer.parseInt(eduEndStr) : 1;
-            int experimentEnd = expEndStr != null ? Integer.parseInt(expEndStr) : 3;
-            int floors = floorsStr != null ? Integer.parseInt(floorsStr) : 6;
-            int rooms = roomsStr != null ? Integer.parseInt(roomsStr) : 10;
+            int educationEnd = eduEndStr != null ? Integer.parseInt(eduEndStr) : DEFAULT_EDUCATION_START;
+            int experimentEnd = expEndStr != null ? Integer.parseInt(expEndStr) : DEFAULT_EXPERIMENT_START;
+            int floors = floorsStr != null ? Integer.parseInt(floorsStr) : DEFAULT_FLOORS;
+            int rooms = roomsStr != null ? Integer.parseInt(roomsStr) : DEFAULT_ROOMS;
 
             // 计算宿舍楼起始编号 = Total - (experimentEnd + educationEnd) - 1
             assert totalBuildings != null;
@@ -270,12 +284,12 @@ public class DeviceController {
             log.error("获取楼宇配置失败", e);
             // 返回默认值
             BuildingConfigVO config = new BuildingConfigVO();
-            config.setEducationStart(1);
-            config.setExperimentStart(3);
-            config.setDormitoryStart(4);
-            config.setTotalBuildings(6);
-            config.setFloors(6);
-            config.setRooms(10);
+            config.setEducationStart(DEFAULT_EDUCATION_START);
+            config.setExperimentStart(DEFAULT_EXPERIMENT_START);
+            config.setDormitoryStart(DEFAULT_DORMITORY_START);
+            config.setTotalBuildings(DEFAULT_TOTAL_BUILDINGS);
+            config.setFloors(DEFAULT_FLOORS);
+            config.setRooms(DEFAULT_ROOMS);
             return Result.ok(config);
         }
     }
@@ -285,7 +299,7 @@ public class DeviceController {
      */
     @GetMapping("/getMode")
     public Result<String> getMode() {
-        return Result.ok(stringRedisTemplate.opsForValue().get("mode"));
+        return Result.ok(stringRedisTemplate.opsForValue().get(RedisKeyConstants.SIM_MODE));
     }
 
     /**
@@ -293,8 +307,8 @@ public class DeviceController {
      */
     @GetMapping("/getSeason")
     public Result<Integer> getSeason() {
-        String season = stringRedisTemplate.opsForValue().get("Season");
-        return Result.ok(season == null ? 1 : Integer.parseInt(season));
+        String season = stringRedisTemplate.opsForValue().get(RedisKeyConstants.SIM_SEASON);
+        return Result.ok(season == null ? DEFAULT_SEASON : Integer.parseInt(season));
     }
 
     /**

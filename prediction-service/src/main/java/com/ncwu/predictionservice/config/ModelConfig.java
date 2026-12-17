@@ -10,6 +10,7 @@ import dev.langchain4j.community.model.zhipu.ZhipuAiChatModel;
 import dev.langchain4j.model.chat.ChatLanguageModel;
 import dev.langchain4j.service.AiServices;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -23,7 +24,13 @@ import java.time.Duration;
 @Configuration
 @RequiredArgsConstructor
 public class ModelConfig {
-    String key = System.getenv("API_KEY");
+    private static final String ENV_API_KEY = "API_KEY";
+    private static final long MODEL_TIMEOUT_SECONDS = 60L;
+
+    @Value("${ai.zhipu.model:glm-4-plus}")
+    private String modelName;
+
+    String key = System.getenv(ENV_API_KEY);
 
     private final WaterQueryTools waterQueryTools;
     private final IotDeviceTools iotDeviceTools;
@@ -32,14 +39,15 @@ public class ModelConfig {
 
     @Bean
     public ChatLanguageModel initModel() {
+        Duration timeout = Duration.ofSeconds(MODEL_TIMEOUT_SECONDS);
         return ZhipuAiChatModel
                 .builder()
                 .apiKey(key)
-                .model("glm-4-plus")
-                .callTimeout(Duration.ofSeconds(60))
-                .connectTimeout(Duration.ofSeconds(60))
-                .writeTimeout(Duration.ofSeconds(60))
-                .readTimeout(Duration.ofSeconds(60))
+                .model(modelName)
+                .callTimeout(timeout)
+                .connectTimeout(timeout)
+                .writeTimeout(timeout)
+                .readTimeout(timeout)
                 .build();
     }
 

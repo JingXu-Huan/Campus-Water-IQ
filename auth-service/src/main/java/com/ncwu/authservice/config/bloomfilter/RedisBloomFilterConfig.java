@@ -1,5 +1,6 @@
 package com.ncwu.authservice.config.bloomfilter;
 
+import com.ncwu.common.constant.RedisKeyConstants;
 import lombok.RequiredArgsConstructor;
 import org.redisson.api.RBloomFilter;
 import org.redisson.api.RedissonClient;
@@ -16,9 +17,9 @@ public class RedisBloomFilterConfig {
 
     @Bean
     public List<RBloomFilter<String>> userBloomFilter() {
-        RBloomFilter<String> emailBloomFilter = redissonClient.getBloomFilter("Email:bloomfilter");
-        RBloomFilter<String> phoneBloomFilter = redissonClient.getBloomFilter("Phone:bloomfilter");
-        RBloomFilter<String> uidBloomFilter = redissonClient.getBloomFilter("Uid:bloomfilter");
+        RBloomFilter<String> emailBloomFilter = redissonClient.getBloomFilter(RedisKeyConstants.EMAIL_BLOOM_FILTER);
+        RBloomFilter<String> phoneBloomFilter = redissonClient.getBloomFilter(RedisKeyConstants.PHONE_BLOOM_FILTER);
+        RBloomFilter<String> uidBloomFilter = redissonClient.getBloomFilter(RedisKeyConstants.UID_BLOOM_FILTER);
         return List.of(emailBloomFilter, phoneBloomFilter, uidBloomFilter);
     }
 }

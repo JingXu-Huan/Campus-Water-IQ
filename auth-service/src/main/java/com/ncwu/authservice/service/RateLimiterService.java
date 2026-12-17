@@ -1,5 +1,6 @@
 package com.ncwu.authservice.service;
 
+import com.ncwu.common.constant.RedisKeyConstants;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RRateLimiter;
@@ -18,6 +19,9 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class RateLimiterService {
     
+    private static final long RATE_LIMIT_PERMITS = 100L;
+    private static final long RATE_LIMIT_INTERVAL_SECONDS = 1L;
+
     private final RedissonClient redissonClient;
     
     /**
@@ -26,13 +30,12 @@ public class RateLimiterService {
      * @return 是否获取成功
      */
     public boolean tryAcquire(String key) {
-        String limiterKey = "rate_limit:" + key;
+        String limiterKey = RedisKeyConstants.RATE_LIMIT_PREFIX + key;
         RRateLimiter rateLimiter = redissonClient.getRateLimiter(limiterKey);
         log.info("限流器键: {}", limiterKey);
         // 只有在限流器不存在时才设置规则
         if (!rateLimiter.isExists()) {
-            // 设置限流规则：每10秒最多1次请求（测试用）
-            rateLimiter.setRate(RateType.OVERALL, 100, 1, RateIntervalUnit.SECONDS);
+            rateLimiter.setRate(RateType.OVERALL, RATE_LIMIT_PERMITS, RATE_LIMIT_INTERVAL_SECONDS, RateIntervalUnit.SECONDS);
             log.info("创建新的限流器: {}", limiterKey);
         } else {
             log.info("使用已有限流器: {}", limiterKey);

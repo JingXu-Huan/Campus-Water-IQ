@@ -14,14 +14,17 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 @Configuration
 public class SchedulingConfig {
 
+    private static final String THREAD_NAME_PREFIX = "My-Scheduling-Pool";
+    private static final int SCHEDULER_POOL_SIZE = 5;
+
     /**
      * 使用自定义线程池
      */
     @Bean
     public ThreadPoolTaskScheduler taskScheduler() {
         ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setThreadNamePrefix("My-Scheduling-Pool");
-        scheduler.setPoolSize(5);  // 设置线程池大小
+        scheduler.setThreadNamePrefix(THREAD_NAME_PREFIX);
+        scheduler.setPoolSize(SCHEDULER_POOL_SIZE);
         scheduler.initialize();
         return scheduler;
     }

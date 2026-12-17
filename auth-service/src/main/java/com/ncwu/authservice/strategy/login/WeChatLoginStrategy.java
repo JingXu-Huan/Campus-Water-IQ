@@ -15,6 +15,8 @@ import com.ncwu.authservice.factory.login.LoginStrategy;
 import com.ncwu.authservice.mapper.UserMapper;
 import com.ncwu.authservice.service.WeChatOAuthService;
 import com.ncwu.authservice.service.TokenHelper;
+import com.ncwu.common.constant.RedisKeyConstants;
+import com.ncwu.common.enums.UserRoleEnum;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RBloomFilter;
@@ -26,6 +28,7 @@ import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
+import static com.ncwu.authservice.util.Utils.genOAuthPassword;
 import static com.ncwu.authservice.util.Utils.genUid;
 
 /**
@@ -88,12 +91,15 @@ public class WeChatLoginStrategy implements LoginStrategy {
         }
     }
 
+    private static final long OAUTH_USER_CACHE_BASE_TTL_SECONDS = 300L;
+    private static final int OAUTH_USER_CACHE_JITTER_SECONDS = 30;
+
     /**
      * 根据 WeChat OpenID查找用户
      */
     private User findUserByWeChatOpenId(String openId) {
         // 先查询缓存
-        String userInfo = redisTemplate.opsForValue().get("UserInfo:WeChat:" + openId);
+        String userInfo = redisTemplate.opsForValue().get(RedisKeyConstants.USER_INFO_WECHAT_PREFIX + openId);
         if (userInfo != null) {
             try {
                 UserInfo info = objectMapper.readValue(userInfo, UserInfo.class);
@@ -121,8 +127,8 @@ public class WeChatLoginStrategy implements LoginStrategy {
             );
             try {
                 String jsonInfo = objectMapper.writeValueAsString(info);
-                redisTemplate.opsForValue().set("UserInfo:WeChat:" + openId, jsonInfo,
-                        300 + ThreadLocalRandom.current().nextInt(30), TimeUnit.SECONDS);
+                redisTemplate.opsForValue().set(RedisKeyConstants.USER_INFO_WECHAT_PREFIX + openId, jsonInfo,
+                        OAUTH_USER_CACHE_BASE_TTL_SECONDS + ThreadLocalRandom.current().nextInt(OAUTH_USER_CACHE_JITTER_SECONDS), TimeUnit.SECONDS);
             } catch (JsonProcessingException e) {
                 log.error("序列化WeChat用户缓存失败", e);
             }
@@ -146,11 +152,11 @@ public class WeChatLoginStrategy implements LoginStrategy {
             newUser.setPhoneNum(null);
             newUser.setEmail(null);
             //生成Uid并保存
-            newUser.setUid(genUid(1));
-            newUser.setUserType(1); // 普通用户
-            newUser.setStatus(1);   // 正常状态
+            newUser.setUid(genUid(UserRoleEnum.CODE_USER));
+            newUser.setUserType(UserRoleEnum.CODE_USER); // 普通用户
+            newUser.setStatus(UserRoleEnum.STATUS_ACTIVE);   // 正常状态
             // 生成OAuth用户的随机密码
-            String randomPassword = generateOAuthPassword();
+            String randomPassword = genOAuthPassword();
             newUser.setPassword(passwordEncoder.encode(randomPassword));
             // 保存用户到数据库
             int result = userMapper.insert(newUser);
@@ -169,25 +175,11 @@ public class WeChatLoginStrategy implements LoginStrategy {
     }
 
     /**
-     * 生成OAuth用户的随机密码
-     */
-    private String generateOAuthPassword() {
-        // 生成24位强密码：包含大小写字母、数字和特殊字符
-        String chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*";
-        StringBuilder password = new StringBuilder();
-        ThreadLocalRandom random = ThreadLocalRandom.current();
-        for (int i = 0; i < 24; i++) {
-            password.append(chars.charAt(random.nextInt(chars.length())));
-        }
-        return "OAUTH_" + password;
-    }
-
-    /**
      * 认证用户并生成令牌
      */
     private AuthResult authenticateUser(User user) {
         String uid = user.getUid();
-        if (user.getStatus() != 1) {
+        if (!Integer.valueOf(UserRoleEnum.STATUS_ACTIVE).equals(user.getStatus())) {
             log.warn("用户 {} 状态异常: {}", uid, user.getStatus());
             return new AuthResult(false);
         }

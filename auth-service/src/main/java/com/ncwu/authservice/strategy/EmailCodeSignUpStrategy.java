@@ -8,6 +8,9 @@ import com.ncwu.authservice.domain.entity.User;
 import com.ncwu.authservice.domain.enums.SignUpType;
 import com.ncwu.authservice.factory.signup.SignUpStrategy;
 import com.ncwu.authservice.mapper.UserMapper;
+import com.ncwu.common.constant.RedisKeyConstants;
+import com.ncwu.common.constant.RegexConstants;
+import com.ncwu.common.enums.UserRoleEnum;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -42,8 +45,7 @@ public class EmailCodeSignUpStrategy implements SignUpStrategy {
         emailBloomFilter = bloomFilters.getFirst();
     }
     //邮箱正则表达式
-    private static final Pattern EMAIL_PATTERN = Pattern
-            .compile("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    private static final Pattern EMAIL_PATTERN = Pattern.compile(RegexConstants.EMAIL_REGEX);
 
     private final StringRedisTemplate redisTemplate;
     private final UserMapper userMapper;
@@ -61,7 +63,7 @@ public class EmailCodeSignUpStrategy implements SignUpStrategy {
             return new SignUpResult(false, "", "", "");
         }
         String code = signUpRequest.getCredential();
-        String validCode = redisTemplate.opsForValue().get("Verify:EmailCode:" + toEmail);
+        String validCode = redisTemplate.opsForValue().get(RedisKeyConstants.VERIFY_EMAIL_CODE_PREFIX + toEmail);
         if (!code.equals(validCode)) {
             return new SignUpResult(false, "", "", "验证码错误");
         }
@@ -72,10 +74,10 @@ public class EmailCodeSignUpStrategy implements SignUpStrategy {
         }
         // 处理角色：前端传入的 role 应该是 1(普通用户) / 2(运维) / 3(管理员)
         int role = signUpRequest.getRole();
-        if (role < 1 || role > 3) {
-            role = 1;
+        if (!UserRoleEnum.isValidRole(role)) {
+            role = UserRoleEnum.CODE_USER;
         }
-        String uid = genUid(1);
+        String uid = genUid(UserRoleEnum.CODE_USER);
         String nickname = signUpRequest.getNickname();
         // 使用 BCrypt 加密密码
         String pwd = passwordEncoder.encode(signUpRequest.getPwd());

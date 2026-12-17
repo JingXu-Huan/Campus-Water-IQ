@@ -57,7 +57,7 @@ public class GlobalExceptionHandler {
                 .getAllErrors()
                 .getFirst()
                 .getDefaultMessage();
-        return Result.fail("Sys0001", message);
+        return Result.fail(ErrorCode.SYS_UNKNOWN_ERROR.code(), message);
     }
     
     @ExceptionHandler({BindException.class})
@@ -66,7 +66,7 @@ public class GlobalExceptionHandler {
                 .getAllErrors()
                 .getFirst()
                 .getDefaultMessage();
-        return Result.fail("Sys0002", message);
+        return Result.fail(ErrorCode.SYS_BUSINESS_ERROR.code(), message);
     }
     
     @ExceptionHandler({HandlerMethodValidationException.class})
@@ -78,7 +78,7 @@ public class GlobalExceptionHandler {
                         .map(MessageSourceResolvable::getDefaultMessage)
                         .orElse("参数验证失败"))
                 .orElse("参数验证失败");
-        return Result.fail("VALIDATION_ERROR", message);
+        return Result.fail(ErrorCode.VALIDATION_ERROR.code(), message);
     }
     
     @ExceptionHandler({HttpMessageNotReadableException.class})
@@ -87,7 +87,7 @@ public class GlobalExceptionHandler {
         if (e.getMessage() != null && e.getMessage().contains("Cannot deserialize")) {
             message = "请求参数格式错误，期望对象格式但接收到数组格式";
         }
-        return Result.fail("JSON_FORMAT_ERROR", message);
+        return Result.fail(ErrorCode.JSON_FORMAT_ERROR.code(), message);
     }
     
 //    @ExceptionHandler({Exception.class})

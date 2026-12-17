@@ -1,9 +1,12 @@
 package com.ncwu.iotdevice.controller;
 
+import com.ncwu.common.Constants.DeviceStatus;
 import com.ncwu.common.annotation.RequireRole;
+import com.ncwu.common.constant.RegexConstants;
 import com.ncwu.common.domain.vo.Result;
 import com.ncwu.common.domain.dto.IdsDTO;
 import com.ncwu.common.enums.ErrorCode;
+import com.ncwu.common.enums.UserRoleEnum;
 import com.ncwu.iotdevice.service.VirtualWaterQualityDeviceService;
 import com.ncwu.iotdevice.utils.Utils;
 import jakarta.validation.Valid;
@@ -36,7 +39,7 @@ public class WaterQualitySensorIotDeviceController {
     /**
      * 开启所有水质传感器
      */
-    @RequireRole(value = {2,3}, names = {"运维","管理员"})
+    @RequireRole(value = {UserRoleEnum.CODE_MAINTAINER, UserRoleEnum.CODE_ADMIN}, names = {"运维", "管理员"})
     @GetMapping("/startAll")
     public Result<String> startAll() {
         return waterQualityDeviceService.startAll();
@@ -47,14 +50,14 @@ public class WaterQualitySensorIotDeviceController {
      *
      * @param ids 设备列表
      */
-    @RequireRole(value = {2,3}, names = {"运维","管理员"})
+    @RequireRole(value = {UserRoleEnum.CODE_MAINTAINER, UserRoleEnum.CODE_ADMIN}, names = {"运维", "管理员"})
     @PostMapping("/startList")
     public Result<String> startList(@RequestBody @Valid IdsDTO ids) {
         List<@NotBlank(message = "设备ID不能为空") @Pattern(
-                regexp = "^[12][1-3](0[1-9]|[1-9][0-9])(0[1-9]|[1-9][0-9])(00[1-9]|0[1-9][0-9]|[1-9][0-9]{2})$",
+                regexp = RegexConstants.DEVICE_ID_REGEX,
                 message = "设备ID格式错误"
         ) String> list = ids.getIds();
-        if (utils.hasInvalidDevice("sensor", list)) {
+        if (utils.hasInvalidDevice(DeviceStatus.DEVICE_KIND_SENSOR, list)) {
             return Result.fail(ErrorCode.PARAM_VALIDATION_ERROR.code(), ErrorCode.PARAM_VALIDATION_ERROR.message());
         }
         return waterQualityDeviceService.startList(ids.getIds());
@@ -65,14 +68,14 @@ public class WaterQualitySensorIotDeviceController {
      *
      * @param ids 设备列表
      */
-    @RequireRole(value = {2,3}, names = {"运维","管理员"})
+    @RequireRole(value = {UserRoleEnum.CODE_MAINTAINER, UserRoleEnum.CODE_ADMIN}, names = {"运维", "管理员"})
     @PostMapping("/stopList")
     public Result<String> stopList(@RequestBody @Valid IdsDTO ids) {
         List<@NotBlank(message = "设备ID不能为空") @Pattern(
-                regexp = "^[12][1-3](0[1-9]|[1-9][0-9])(0[1-9]|[1-9][0-9])(00[1-9]|0[1-9][0-9]|[1-9][0-9]{2})$",
+                regexp = RegexConstants.DEVICE_ID_REGEX,
                 message = "设备ID格式错误"
         ) String> list = ids.getIds();
-        if (utils.hasInvalidDevice("sensor", list)) {
+        if (utils.hasInvalidDevice(DeviceStatus.DEVICE_KIND_SENSOR, list)) {
             return Result.fail(ErrorCode.PARAM_VALIDATION_ERROR.code(), ErrorCode.PARAM_VALIDATION_ERROR.message());
         }
         return waterQualityDeviceService.stopList(ids.getIds());
@@ -81,7 +84,7 @@ public class WaterQualitySensorIotDeviceController {
     /**
      * 停止所有水质传感器上报任务
      */
-    @RequireRole(value = {2,3}, names = {"运维","管理员"})
+    @RequireRole(value = {UserRoleEnum.CODE_MAINTAINER, UserRoleEnum.CODE_ADMIN}, names = {"运维", "管理员"})
     @GetMapping("/stopAll")
     public Result<String> stopAll() {
         return waterQualityDeviceService.stopAll();
@@ -92,14 +95,14 @@ public class WaterQualitySensorIotDeviceController {
      *
      * @param ids 设备列表
      */
-    @RequireRole(value = {2,3}, names = {"运维","管理员"})
+    @RequireRole(value = {UserRoleEnum.CODE_MAINTAINER, UserRoleEnum.CODE_ADMIN}, names = {"运维", "管理员"})
     @PostMapping("/stopAll")
     public Result<String> offLineAll(@RequestBody @Valid IdsDTO ids) {
         List<@NotBlank(message = "设备ID不能为空") @Pattern(
-                regexp = "^[12][1-3](0[1-9]|[1-9][0-9])(0[1-9]|[1-9][0-9])(00[1-9]|0[1-9][0-9]|[1-9][0-9]{2})$",
+                regexp = RegexConstants.DEVICE_ID_REGEX,
                 message = "设备ID格式错误"
         ) String> list = ids.getIds();
-        if (utils.hasInvalidDevice("sensor", list)) {
+        if (utils.hasInvalidDevice(DeviceStatus.DEVICE_KIND_SENSOR, list)) {
             return Result.fail(ErrorCode.PARAM_VALIDATION_ERROR.code(), ErrorCode.PARAM_VALIDATION_ERROR.message());
         }
         return waterQualityDeviceService.offLine(ids.getIds());

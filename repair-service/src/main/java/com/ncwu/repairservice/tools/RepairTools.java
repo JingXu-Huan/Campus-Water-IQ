@@ -1,5 +1,7 @@
 package com.ncwu.repairservice.tools;
 
+import com.ncwu.common.constant.RegexConstants;
+import com.ncwu.common.enums.ReservationStatusEnum;
 import com.ncwu.repairservice.entity.po.DeviceReservation;
 import com.ncwu.repairservice.service.IDeviceReservationService;
 import lombok.RequiredArgsConstructor;
@@ -64,7 +66,7 @@ public class RepairTools {
         }
 
         // === 2. 校验 deviceCode 格式 ===
-        if (!deviceCode.matches("^[1-2][1-3][0-9]{2}[0-9]{2}[0-9]{3}$")) {
+        if (!deviceCode.matches(RegexConstants.DEVICE_ID_SIMPLE_REGEX)) {
             throw new IllegalArgumentException("设备编号格式不正确，应为 ANBCXYZZZ");
         }
 
@@ -81,7 +83,7 @@ public class RepairTools {
                 .setFaultDesc(faultDesc)
                 .setSeverity(severity)
                 .setRemark(remark)
-                .setStatus("CONFIRMED")
+                .setStatus(ReservationStatusEnum.STATUS_CONFIRMED)
                 .setCreatedAt(LocalDateTime.now())
                 .setUpdatedAt(LocalDateTime.now());
 

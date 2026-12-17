@@ -65,13 +65,13 @@ public class IoTDataController {
     private @Nullable Result<Double> checkDateAndDeviceId(LocalDateTime start, LocalDateTime end, String deviceId) {
         LocalDateTime now = LocalDateTime.now();
         if (end.isBefore(start) || end.isAfter(now)) {
-            return Result.fail("Data_1000", "传入时间非法");
+            return Result.fail(ErrorCode.DATA_QUERY_PARAM_ERROR.code(), "传入时间非法");
         }
         try {
             DateUtil.date(start);
             DateUtil.date(end);
         } catch (Exception e) {
-            return Result.fail("Data_1001", "传入时间非法");
+            return Result.fail(ErrorCode.DATA_NOT_FOUND.code(), "传入时间非法");
         }
         //校验设备号
         if (!bloomFilterService.mightContains(List.of(deviceId))) {
@@ -87,13 +87,13 @@ public class IoTDataController {
         //校验时间
         LocalDateTime now = LocalDateTime.now();
         if (end.isBefore(start) || end.isAfter(now)) {
-            return Result.fail("Data_1000", "传入时间非法");
+            return Result.fail(ErrorCode.DATA_QUERY_PARAM_ERROR.code(), "传入时间非法");
         }
         try {
             DateUtil.date(start);
             DateUtil.date(end);
         } catch (Exception e) {
-            return Result.fail("Data_1001", "传入时间非法");
+            return Result.fail(ErrorCode.DATA_NOT_FOUND.code(), "传入时间非法");
         }
         return null;
     }

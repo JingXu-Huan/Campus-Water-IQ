@@ -10,6 +10,10 @@ import com.influxdb.client.InfluxDBClientFactory;
 import com.influxdb.client.WriteApiBlocking;
 import com.influxdb.client.domain.WritePrecision;
 import com.influxdb.client.write.Point;
+import com.ncwu.common.Constants.DeviceStatus;
+import com.ncwu.common.constant.InfluxConstants;
+import com.ncwu.common.constant.MqTopicConstants;
+import com.ncwu.common.constant.WaterThresholdConstants;
 import com.ncwu.common.domain.bo.ErrorDataMessageBO;
 import com.ncwu.common.domain.bo.WaterQualityDataBo;
 import com.ncwu.ingestgroup.entity.IotDeviceData;
@@ -37,19 +41,20 @@ import java.util.List;
 @Component
 @RequiredArgsConstructor
 @RocketMQMessageListener(
-        topic = "WaterQuality-Data",          // 主题
-        consumerGroup = "WaterQuality-Data-ConsumerGroup" // 消费者组
+        topic = MqTopicConstants.WATER_QUALITY_DATA,          // 主题
+        consumerGroup = MqTopicConstants.WATER_QUALITY_DATA_GROUP // 消费者组
 )
 public class WaterQualityDataConsumer extends ServiceImpl<IotDataMapper, IotDeviceData> implements
         RocketMQListener<String>, IService<IotDeviceData> {
+
+    private static final int DB_BATCH_SIZE = 2000;
+    private static final ZoneId DEFAULT_ZONE = ZoneId.of(WaterThresholdConstants.DEFAULT_ZONE_ID);
 
     @Value("${influx.bucket:water}")
     private String bucket;
 
     @Value("${influx.org:ncwu}")
     private String org;
-
-    int N = 2000;
 
     @Value("${influx.token}")
     private String influxToken;
@@ -61,7 +66,7 @@ public class WaterQualityDataConsumer extends ServiceImpl<IotDataMapper, IotDevi
     private final RocketMQTemplate rocketMQTemplate;
 
     private InfluxDBClient influxDBClient;
-    private final List<IotDeviceData> buffer = new ArrayList<>(N);
+    private final List<IotDeviceData> buffer = new ArrayList<>(DB_BATCH_SIZE);
 
 
 
@@ -83,7 +88,7 @@ public class WaterQualityDataConsumer extends ServiceImpl<IotDataMapper, IotDevi
         }
 
         IotDeviceData iotDeviceData = new IotDeviceData();
-        iotDeviceData.setDeviceType("WATER_QUALITY");
+        iotDeviceData.setDeviceType(DeviceStatus.CATEGORY_WATER_QUALITY);
         iotDeviceData.setDataPayload(s);
         iotDeviceData.setDeviceCode(waterQualityDataBo.getDeviceId());
         iotDeviceData.setCollectTime(waterQualityDataBo.getTimeStamp());
@@ -91,14 +96,14 @@ public class WaterQualityDataConsumer extends ServiceImpl<IotDataMapper, IotDevi
         //批量写入数据库
         synchronized (this) {
             buffer.add(iotDeviceData);
-            if (buffer.size() >= N) {
+            if (buffer.size() >= DB_BATCH_SIZE) {
                 WaterQualityDataConsumer waterQualityDataConsumer = (WaterQualityDataConsumer) AopContext.currentProxy();
                 waterQualityDataConsumer.saveBatch(buffer);
                 buffer.clear();
             }
         }
         //检查数据状态
-        if (waterQualityDataBo.getStatus().equals("error")) {
+        if (DeviceStatus.ERROR.equals(waterQualityDataBo.getStatus())) {
             ErrorDataMessageBO errorDataMessageBO = new ErrorDataMessageBO();
             errorDataMessageBO.setDeviceId(waterQualityDataBo.getDeviceId());
             errorDataMessageBO.setPayLoad(s);
@@ -110,17 +115,17 @@ public class WaterQualityDataConsumer extends ServiceImpl<IotDataMapper, IotDevi
                 throw new DeserializationFailedException("序列化失败");
             }
             if (data != null) {
-                rocketMQTemplate.convertAndSend("ErrorData", data);
+                rocketMQTemplate.convertAndSend(MqTopicConstants.ERROR_DATA, data);
             }
             return;
         }
         //上报到 influxdb,以点协议写入
-        ZonedDateTime zdt = waterQualityDataBo.getTimeStamp().atZone(ZoneId.of("Asia/Shanghai"));
-        Point point = Point.measurement("water_quality")
-                .addTag("deviceId", waterQualityDataBo.getDeviceId())
-                .addField("ph", waterQualityDataBo.getPh())
-                .addField("chlorine", waterQualityDataBo.getChlorine())
-                .addField("turbidity", waterQualityDataBo.getTurbidity())
+        ZonedDateTime zdt = waterQualityDataBo.getTimeStamp().atZone(DEFAULT_ZONE);
+        Point point = Point.measurement(InfluxConstants.MEASUREMENT_WATER_QUALITY)
+                .addTag(InfluxConstants.TAG_DEVICE_ID, waterQualityDataBo.getDeviceId())
+                .addField(InfluxConstants.FIELD_PH, waterQualityDataBo.getPh())
+                .addField(InfluxConstants.FIELD_CHLORINE, waterQualityDataBo.getChlorine())
+                .addField(InfluxConstants.FIELD_TURBIDITY, waterQualityDataBo.getTurbidity())
                 .time(zdt.toInstant(), WritePrecision.MS);
         WriteApiBlocking writeApiBlocking = influxDBClient.getWriteApiBlocking();
         writeApiBlocking.writePoint(bucket, org, point);

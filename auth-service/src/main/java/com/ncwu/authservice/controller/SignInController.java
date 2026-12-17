@@ -11,6 +11,7 @@ import com.ncwu.authservice.config.oauthconfig.GitHubOAuthProperties;
 import com.ncwu.authservice.config.oauthconfig.WeChatOAuthProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.view.RedirectView;
 
@@ -35,6 +36,9 @@ public class SignInController {
     private final GitHubOAuthProperties gitHubOAuthProperties;
     private final WeChatOAuthService weChatOAuthService;
     private final WeChatOAuthProperties weChatOAuthProperties;
+
+    @Value("${app.frontend.login-url:http://localhost:5173/login}")
+    private String frontendLoginUrl;
 
     /**
      * 用户登陆接口
@@ -78,12 +82,12 @@ public class SignInController {
         try {
             log.info("收到GitHub OAuth回调，code: {}", code);
             // 重定向到前端页面，并传递授权码
-            String redirectUrl = "http://localhost:5173/login?github_code=" + code;
+            String redirectUrl = frontendLoginUrl + "?github_code=" + code;
             return new RedirectView(redirectUrl);
         } catch (Exception e) {
             log.error("GitHub OAuth回调处理失败", e);
             // 重定向到前端登录页面，并传递错误信息
-            String redirectUrl = "http://localhost:5173/login?error=github_oauth_failed";
+            String redirectUrl = frontendLoginUrl + "?error=github_oauth_failed";
             return new RedirectView(redirectUrl);
         }
     }
@@ -104,12 +108,12 @@ public class SignInController {
         try {
             log.info("收到WeChat OAuth回调，code: {}", code);
             // 重定向到前端页面，并传递授权码
-            String redirectUrl = "http://localhost:5173/login?wechat_code=" + code;
+            String redirectUrl = frontendLoginUrl + "?wechat_code=" + code;
             return new RedirectView(redirectUrl);
         } catch (Exception e) {
             log.error("WeChat OAuth回调处理失败", e);
             // 重定向到前端登录页面，并传递错误信息
-            String redirectUrl = "http://localhost:5173/login?error=wechat_oauth_failed";
+            String redirectUrl = frontendLoginUrl + "?error=wechat_oauth_failed";
             return new RedirectView(redirectUrl);
         }
     }

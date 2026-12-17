@@ -9,6 +9,10 @@ import com.influxdb.client.InfluxDBClientFactory;
 import com.influxdb.client.WriteApiBlocking;
 import com.influxdb.client.domain.WritePrecision;
 import com.influxdb.client.write.Point;
+import com.ncwu.common.Constants.DeviceStatus;
+import com.ncwu.common.constant.InfluxConstants;
+import com.ncwu.common.constant.MqTopicConstants;
+import com.ncwu.common.constant.WaterThresholdConstants;
 import com.ncwu.common.domain.bo.ErrorDataMessageBO;
 import com.ncwu.common.domain.bo.MeterDataBo;
 import com.ncwu.ingestgroup.entity.IotDeviceData;
@@ -41,9 +45,15 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-@RocketMQMessageListener(topic = "Meter-Data", consumerGroup = "Meter-Data-ConsumerGroup")
+@RocketMQMessageListener(topic = MqTopicConstants.METER_DATA, consumerGroup = MqTopicConstants.METER_DATA_GROUP)
 public class MeterDataConsumer extends ServiceImpl<IotDataMapper, IotDeviceData> implements
         RocketMQListener<String>, IService<IotDeviceData> {
+
+    private static final int DB_BATCH_SIZE = 2000;
+    private static final int POINTS_INITIAL_CAPACITY = 5000;
+    private static final int INFLUX_WRITE_BATCH_SIZE = 400;
+    private static final long FLUSH_INTERVAL_SECONDS = 5L;
+    private static final ZoneId DEFAULT_ZONE = ZoneId.of(WaterThresholdConstants.DEFAULT_ZONE_ID);
 
     @Value("${influx.token}")
     private String influxToken;
@@ -56,15 +66,14 @@ public class MeterDataConsumer extends ServiceImpl<IotDataMapper, IotDeviceData>
 
     @Value("${influx.bucket:water}")
     private String influxBucket;
-    int N = 2000;
     private final RocketMQTemplate rocketMQTemplate;
     private final ObjectMapper objectMapper;
 
-    private final List<IotDeviceData> buffer = new ArrayList<>(N);
+    private final List<IotDeviceData> buffer = new ArrayList<>(DB_BATCH_SIZE);
     private InfluxDBClient influxDBClient;
     private WriteApiBlocking writeApi;
 
-    private final List<Point> points = new ArrayList<>(5000);
+    private final List<Point> points = new ArrayList<>(POINTS_INITIAL_CAPACITY);
     private final Object lock1 = new Object();
     private final Object lock2 = new Object();
 
@@ -89,7 +98,7 @@ public class MeterDataConsumer extends ServiceImpl<IotDataMapper, IotDeviceData>
                 if (!points.isEmpty()) {
                     writeApi.writePoints(points);
                 }
-            }, 5, 5, TimeUnit.SECONDS);
+            }, FLUSH_INTERVAL_SECONDS, FLUSH_INTERVAL_SECONDS, TimeUnit.SECONDS);
         }
     }
 
@@ -113,22 +122,22 @@ public class MeterDataConsumer extends ServiceImpl<IotDataMapper, IotDeviceData>
         iotDeviceData.setDataPayload(s);
         iotDeviceData.setDeviceCode(meterDataBo.getDeviceId());
         iotDeviceData.setCollectTime(meterDataBo.getTimeStamp());
-        iotDeviceData.setDeviceType("WATER_METER");
+        iotDeviceData.setDeviceType(DeviceStatus.CATEGORY_WATER_METER);
         //批量保存原始数据到数据库
         synchronized (lock1) {
             buffer.add(iotDeviceData);
-            if (buffer.size() >= N) {
+            if (buffer.size() >= DB_BATCH_SIZE) {
                 MeterDataConsumer meterDataConsumer = (MeterDataConsumer) AopContext.currentProxy();
                 meterDataConsumer.saveBatch(buffer);
                 buffer.clear();
             }
         }
         //检查数据状态
-        if (meterDataBo.getStatus().equals("error")) {
+        if (DeviceStatus.ERROR.equals(meterDataBo.getStatus())) {
             generateAndSendErrorBO(s, meterDataBo);
             //异常数据不送时序数据库
             return;
-        } else if (meterDataBo.getStatus().equals("burstPipe")) {
+        } else if (DeviceStatus.MODE_BURST_PIPE.equals(meterDataBo.getStatus())) {
             String data;
             try {
                 data = objectMapper.writeValueAsString(meterDataBo);
@@ -139,28 +148,28 @@ public class MeterDataConsumer extends ServiceImpl<IotDataMapper, IotDeviceData>
             ErrorDataMessageBO errorDataMessageBO = new ErrorDataMessageBO();
 
             errorDataMessageBO.setDeviceId(deviceId);
-            errorDataMessageBO.setLevel("CRITICAL");
-            errorDataMessageBO.setErrorType("THRESHOLD");
-            errorDataMessageBO.setDeviceType("METER");
+            errorDataMessageBO.setLevel(DeviceStatus.LEVEL_CRITICAL);
+            errorDataMessageBO.setErrorType(DeviceStatus.REASON_THRESHOLD);
+            errorDataMessageBO.setDeviceType(DeviceStatus.CATEGORY_METER);
             errorDataMessageBO.setDesc("设备" + deviceId + "可能发生爆管事件。");
             errorDataMessageBO.setPayLoad(data);
 //            errorDataMessageBO.setSuggestion("请检查管网是否有破损。");
-            rocketMQTemplate.convertAndSend("ErrorData", errorDataMessageBO);
+            rocketMQTemplate.convertAndSend(MqTopicConstants.ERROR_DATA, errorDataMessageBO);
             //异常数据不送时序数据库
             return;
         }
         //正常数据：送到influxdb
-        ZonedDateTime zdt = meterDataBo.getTimeStamp().atZone(ZoneId.of("Asia/Shanghai"));
+        ZonedDateTime zdt = meterDataBo.getTimeStamp().atZone(DEFAULT_ZONE);
         synchronized (lock2) {
             points.add(Point
-                    .measurement("water_meter")
-                    .addTag("deviceId", meterDataBo.getDeviceId())
-                    .addField("flow", meterDataBo.getFlow())
-                    .addField("usage", meterDataBo.getTotalUsage())
-                    .addField("tem", meterDataBo.getWaterTem())
-                    .addField("pressure", meterDataBo.getPressure())
+                    .measurement(InfluxConstants.MEASUREMENT_WATER_METER)
+                    .addTag(InfluxConstants.TAG_DEVICE_ID, meterDataBo.getDeviceId())
+                    .addField(InfluxConstants.FIELD_FLOW, meterDataBo.getFlow())
+                    .addField(InfluxConstants.FIELD_USAGE, meterDataBo.getTotalUsage())
+                    .addField(InfluxConstants.FIELD_TEM, meterDataBo.getWaterTem())
+                    .addField(InfluxConstants.FIELD_PRESSURE, meterDataBo.getPressure())
                     .time(zdt.toInstant(), WritePrecision.MS));
-            if (points.size() >= 400) {
+            if (points.size() >= INFLUX_WRITE_BATCH_SIZE) {
                 writeApi.writePoints(points);
                 points.clear();
             }
@@ -171,13 +180,13 @@ public class MeterDataConsumer extends ServiceImpl<IotDataMapper, IotDeviceData>
         String deviceId = meterDataBo.getDeviceId();
         ErrorDataMessageBO errorDataMessageBO = new ErrorDataMessageBO();
         errorDataMessageBO.setDesc("设备" + deviceId + "数据异常");
-        errorDataMessageBO.setErrorType("ABNORMAL");
+        errorDataMessageBO.setErrorType(DeviceStatus.EVENT_ABNORMAL);
         errorDataMessageBO.setDeviceId(deviceId);
         errorDataMessageBO.setPayLoad(s);
-        errorDataMessageBO.setDeviceType("METER");
-        errorDataMessageBO.setLevel("WARN");
+        errorDataMessageBO.setDeviceType(DeviceStatus.CATEGORY_METER);
+        errorDataMessageBO.setLevel(DeviceStatus.LEVEL_WARN);
 //        errorDataMessageBO.setSuggestion("请断电重启，并且检查传感器是否正常工作。");
-        rocketMQTemplate.convertAndSend("ErrorData", errorDataMessageBO);
+        rocketMQTemplate.convertAndSend(MqTopicConstants.ERROR_DATA, errorDataMessageBO);
     }
 
 }

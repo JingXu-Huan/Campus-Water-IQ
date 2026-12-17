@@ -1,6 +1,8 @@
 package com.ncwu.iotdevice.AOP.Aspects;
 
 
+import com.ncwu.common.Constants.DeviceStatus;
+import com.ncwu.common.constant.RedisKeyConstants;
 import com.ncwu.iotdevice.AOP.annotation.CloseValue;
 import com.ncwu.iotdevice.domain.Bo.MeterDataBo;
 import lombok.RequiredArgsConstructor;
@@ -28,10 +30,10 @@ public class ClosedTheValue {
     @Around("@annotation(closeValue)")
     public Object makeFlowToZero(ProceedingJoinPoint proceedingJoinPoint, CloseValue closeValue) throws Throwable {
         MeterDataBo dataBo = (MeterDataBo) proceedingJoinPoint.getArgs()[0];
-        Boolean isClosed = redisTemplate.opsForSet().isMember("meter_closed", dataBo.getDeviceId());
+        Boolean isClosed = redisTemplate.opsForSet().isMember(RedisKeyConstants.METER_CLOSED, dataBo.getDeviceId());
         if (Boolean.TRUE.equals(isClosed)){
             dataBo.setFlow(0.0);
-            dataBo.setIsOpen("closed");
+            dataBo.setIsOpen(DeviceStatus.VALVE_CLOSED);
         }
         return proceedingJoinPoint.proceed(new Object[]{dataBo});
     }

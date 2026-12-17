@@ -1,6 +1,9 @@
 package com.ncwu.repairservice.controller;
 
 
+import com.ncwu.common.Constants.DeviceStatus;
+import com.ncwu.common.constant.RedisKeyConstants;
+import com.ncwu.common.constant.RegexConstants;
 import com.ncwu.common.domain.dto.UserReportDTO;
 import com.ncwu.common.domain.vo.Result;
 import com.ncwu.common.enums.ErrorCode;
@@ -47,7 +50,8 @@ public class UserReportController {
             return Result.fail(false, ErrorCode.PARAM_VALIDATION_ERROR.code(),
                     "设备编号不存在，请检查后重试");
         if (!cachedDevice) {
-            String registry = deviceCode.startsWith("1") ? "device:meter" : "device:sensor";
+            String registry = deviceCode.startsWith(DeviceStatus.DEVICE_PREFIX_METER)
+                    ? RedisKeyConstants.DEVICE_METER : RedisKeyConstants.DEVICE_SENSOR;
             redisTemplate.opsForSet().add(registry, deviceCode);
         }
         return deviceReservationService.addAReport(userReportDTO);
@@ -65,7 +69,7 @@ public class UserReportController {
      * 用户修改报修单的状态
      */
     @GetMapping("/changeStatus")
-    public Result<Boolean> changeStatus(@Pattern(regexp = "DRAFT|CONFIRMED|CANCELLED",
+    public Result<Boolean> changeStatus(@Pattern(regexp = RegexConstants.RESERVATION_STATUS_USER_REGEX,
                                                 message = "status 只能是 " + "DRAFT、CONFIRMED、CANCELLED") String status,
                                         String deviceReservationId) {
         return deviceReservationService.changeStatus(status, deviceReservationId);

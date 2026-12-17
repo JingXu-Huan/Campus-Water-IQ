@@ -1,10 +1,12 @@
 package com.ncwu.authservice.interceptor;
 
 import com.ncwu.authservice.service.RateLimiterService;
+import com.ncwu.common.constant.HeaderConstants;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 
@@ -29,7 +31,7 @@ public class IpInterceptor implements HandlerInterceptor {
         log.info("IP拦截器触发，IP: {}", ip);
         // 限流判断
         if (!rateLimiterService.tryAcquire(ip)) {
-            response.setStatus(429);
+            response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
             log.warn("IP被限流: {}", ip);
             return false;
         }
@@ -37,7 +39,7 @@ public class IpInterceptor implements HandlerInterceptor {
     }
 
     private String getClientIp(HttpServletRequest request) {
-        String ip = request.getHeader("X-Forwarded-For");
+        String ip = request.getHeader(HeaderConstants.X_FORWARDED_FOR);
         if (ip == null || ip.isBlank()) {
             ip = request.getRemoteAddr();
         }

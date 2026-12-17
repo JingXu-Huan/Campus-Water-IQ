@@ -2,6 +2,7 @@ package com.ncwu.iotdevice.service;
 
 
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.ncwu.common.constant.MqTopicConstants;
 import com.ncwu.iotdevice.domain.entity.VirtualDevice;
 import lombok.RequiredArgsConstructor;
 import org.apache.rocketmq.spring.annotation.RocketMQMessageListener;
@@ -15,7 +16,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @RequiredArgsConstructor
-@RocketMQMessageListener(topic = "OpsForDataBase", consumerGroup = "OpsForDataBase")
+@RocketMQMessageListener(topic = MqTopicConstants.OPS_FOR_DATABASE, consumerGroup = MqTopicConstants.OPS_FOR_DATABASE_GROUP)
 public class DataBaseTemplater implements RocketMQListener<String> {
 
     private final VirtualMeterDeviceService meterDeviceService;
@@ -27,9 +28,9 @@ public class DataBaseTemplater implements RocketMQListener<String> {
         LambdaUpdateWrapper<VirtualDevice> updateWrapper = new LambdaUpdateWrapper<VirtualDevice>()
                 .eq(VirtualDevice::getIsRunning, true)
                 .set(VirtualDevice::getIsRunning, false);
-        if (s.equals("LetAllMetersStopRunning")) {
+        if (MqTopicConstants.CMD_STOP_ALL_METERS.equals(s)) {
             meterDeviceService.update(updateWrapper);
-        } else if (s.equals("LetAllWaterQualitiesStopRunning")) {
+        } else if (MqTopicConstants.CMD_STOP_ALL_WATER_QUALITIES.equals(s)) {
             waterQualityDeviceService.update(updateWrapper);
         }
     }

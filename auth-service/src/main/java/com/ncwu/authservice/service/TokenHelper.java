@@ -1,5 +1,6 @@
 package com.ncwu.authservice.service;
 
+import com.ncwu.common.constant.HeaderConstants;
 import io.jsonwebtoken.*;
 import io.jsonwebtoken.security.Keys;
 import org.springframework.beans.factory.annotation.Value;
@@ -21,6 +22,9 @@ public class TokenHelper {
     @Value("${jwt.expiration}")
     private Long expiration;
 
+    @Value("${jwt.issuer:jingxu}")
+    private String issuer;
+
     private SecretKey key;
 
     /**
@@ -36,9 +40,9 @@ public class TokenHelper {
      */
     public String genToken(String uid, String username, Integer role) {
         Map<String, Object> claims = new HashMap<>();
-        claims.put("userId", uid);
-        claims.put("username", username);
-        claims.put("role", String.valueOf(role));
+        claims.put(HeaderConstants.CLAIM_USER_ID, uid);
+        claims.put(HeaderConstants.CLAIM_USERNAME, username);
+        claims.put(HeaderConstants.CLAIM_ROLE, String.valueOf(role));
 
         Date now = new Date();
         Date expiryDate = new Date(now.getTime() + expiration);
@@ -48,7 +52,7 @@ public class TokenHelper {
                 .setSubject(uid)
                 .setIssuedAt(now)
                 .setExpiration(expiryDate)
-                .setIssuer("jingxu")
+                .setIssuer(issuer)
                 .signWith(key, SignatureAlgorithm.HS256)
                 .compact();
     }
@@ -102,7 +106,7 @@ public class TokenHelper {
      */
     public String getUsername(String token) {
         Claims claims = parseToken(token);
-        return claims.get("username", String.class);
+        return claims.get(HeaderConstants.CLAIM_USERNAME, String.class);
     }
 
     /**
@@ -110,6 +114,6 @@ public class TokenHelper {
      */
     public String getRole(String token) {
         Claims claims = parseToken(token);
-        return claims.get("role", String.class);
+        return claims.get(HeaderConstants.CLAIM_ROLE, String.class);
     }
 }

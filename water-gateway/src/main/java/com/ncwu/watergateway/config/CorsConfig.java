@@ -1,5 +1,6 @@
 package com.ncwu.watergateway.config;
 
+import com.ncwu.common.constant.HeaderConstants;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.cors.CorsConfiguration;
@@ -19,6 +20,8 @@ import java.util.List;
 @Configuration
 public class CorsConfig {
 
+    private static final long CORS_MAX_AGE_SECONDS = 3600L;
+
     @Bean
     public CorsWebFilter corsWebFilter() {
         CorsConfiguration corsConfig = new CorsConfiguration();
@@ -36,10 +39,10 @@ public class CorsConfig {
         corsConfig.setAllowCredentials(true);
         
         // 预检请求的缓存时间
-        corsConfig.setMaxAge(3600L);
+        corsConfig.setMaxAge(CORS_MAX_AGE_SECONDS);
         
         // 暴露的响应头
-        corsConfig.setExposedHeaders(Arrays.asList("X-Total-Count", "X-User-Id"));
+        corsConfig.setExposedHeaders(Arrays.asList(HeaderConstants.X_TOTAL_COUNT, HeaderConstants.X_USER_ID));
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", corsConfig);

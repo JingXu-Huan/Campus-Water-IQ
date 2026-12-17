@@ -1,5 +1,6 @@
 package com.ncwu.watergateway.filter;
 
+import com.ncwu.common.constant.HeaderConstants;
 import com.ncwu.watergateway.config.GatewaySecurityProperties;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtParser;
@@ -37,8 +38,9 @@ public class AuthenticationFilter implements GlobalFilter, Ordered {
 
     private final GatewaySecurityProperties securityProperties;
 
-    private static final String AUTHORIZATION_HEADER = "Authorization";
-    private static final String BEARER_PREFIX = "Bearer ";
+    private static final String AUTHORIZATION_HEADER = HeaderConstants.AUTHORIZATION;
+    private static final String BEARER_PREFIX = HeaderConstants.BEARER_PREFIX;
+    private static final String WILDCARD_SUFFIX = "/**";
     private static final int ORDER = -100;
     private SecretKey cachedKey;
     private JwtParser jwtParser;
@@ -83,9 +85,9 @@ public class AuthenticationFilter implements GlobalFilter, Ordered {
 
             // 将用户信息添加到请求头中
             ServerHttpRequest modifiedRequest = request.mutate()
-                    .header("X-User-Id", claims.getSubject())
-                    .header("X-User-Name", claims.get("username", String.class))
-                    .header("X-User-Role", claims.get("role", String.class))
+                    .header(HeaderConstants.X_USER_ID, claims.getSubject())
+                    .header(HeaderConstants.X_USER_NAME, claims.get(HeaderConstants.CLAIM_USERNAME, String.class))
+                    .header(HeaderConstants.X_USER_ROLE, claims.get(HeaderConstants.CLAIM_ROLE, String.class))
                     .build();
 
             return chain.filter(exchange.mutate().request(modifiedRequest).build());
@@ -106,8 +108,8 @@ public class AuthenticationFilter implements GlobalFilter, Ordered {
         }
 
         return permitAllPaths.stream().anyMatch(permitPath -> {
-            if (permitPath.endsWith("/**")) {
-                String prefix = permitPath.substring(0, permitPath.length() - 3);
+            if (permitPath.endsWith(WILDCARD_SUFFIX)) {
+                String prefix = permitPath.substring(0, permitPath.length() - WILDCARD_SUFFIX.length());
                 return path.startsWith(prefix);
             }
             return path.equals(permitPath);
@@ -133,10 +135,10 @@ public class AuthenticationFilter implements GlobalFilter, Ordered {
     private Mono<Void> handleUnauthorized(ServerWebExchange exchange, String message) {
         ServerHttpResponse response = exchange.getResponse();
         response.setStatusCode(HttpStatus.UNAUTHORIZED);
-        response.getHeaders().add("Content-Type", "application/json");
-        
-        String body = String.format("{\"code\":401,\"message\":\"%s\",\"timestamp\":%d}", 
-                message, System.currentTimeMillis());
+        response.getHeaders().add(HeaderConstants.CONTENT_TYPE, HeaderConstants.APPLICATION_JSON);
+
+        String body = String.format("{\"code\":%d,\"message\":\"%s\",\"timestamp\":%d}",
+                HttpStatus.UNAUTHORIZED.value(), message, System.currentTimeMillis());
         
         return response.writeWith(Mono.just(response.bufferFactory().wrap(body.getBytes())));
     }

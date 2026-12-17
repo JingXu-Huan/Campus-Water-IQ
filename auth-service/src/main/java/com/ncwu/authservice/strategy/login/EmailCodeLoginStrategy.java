@@ -16,6 +16,9 @@ import com.ncwu.authservice.service.TokenHelper;
 import com.ncwu.authservice.service.CodeSender;
 import com.ncwu.authservice.util.Utils;
 import com.ncwu.common.apis.warning_service.EmailServiceInterFace;
+import com.ncwu.common.constant.RedisKeyConstants;
+import com.ncwu.common.constant.RegexConstants;
+import com.ncwu.common.enums.UserRoleEnum;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -41,8 +44,12 @@ import static com.ncwu.authservice.util.Utils.genValidCode;
 @RequiredArgsConstructor
 public class EmailCodeLoginStrategy implements LoginStrategy, CodeSender {
     //邮箱正则表达式
-    private static final Pattern EMAIL_PATTERN = Pattern
-            .compile("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    private static final Pattern EMAIL_PATTERN = Pattern.compile(RegexConstants.EMAIL_REGEX);
+    private static final long USER_INFO_CACHE_BASE_TTL_SECONDS = 300L;
+    private static final int USER_INFO_CACHE_JITTER_SECONDS = 60;
+    private static final long PHONE_CODE_LIMIT_PERMITS = 1L;
+    private static final long PHONE_CODE_LIMIT_INTERVAL_MINUTES = 1L;
+    private static final long PHONE_CODE_TTL_MINUTES = 5L;
 
     @DubboReference(version = "1.0.0", interfaceClass = EmailServiceInterFace.class)
     private EmailServiceInterFace emailServiceInterFace;
@@ -79,7 +86,7 @@ public class EmailCodeLoginStrategy implements LoginStrategy, CodeSender {
             return new AuthResult(false);
         }
         //先查询缓存
-        String userInfo = redisTemplate.opsForValue().get("UserInfo:" + email);
+        String userInfo = redisTemplate.opsForValue().get(RedisKeyConstants.USER_INFO_PREFIX + email);
         if (userInfo != null) {
             try {
                 UserInfo info = objectMapper.readValue(userInfo, UserInfo.class);
@@ -112,8 +119,8 @@ public class EmailCodeLoginStrategy implements LoginStrategy, CodeSender {
                 throw new DeserializationFailedException("序列化异常");
             }
             //写入缓存
-            redisTemplate.opsForValue().set("UserInfo:" + email, jsonInfo,
-                    300 + ThreadLocalRandom.current().nextInt(60), TimeUnit.SECONDS);
+            redisTemplate.opsForValue().set(RedisKeyConstants.USER_INFO_PREFIX + email, jsonInfo,
+                    USER_INFO_CACHE_BASE_TTL_SECONDS + ThreadLocalRandom.current().nextInt(USER_INFO_CACHE_JITTER_SECONDS), TimeUnit.SECONDS);
             //只查询四个字段
             Integer userType = user.getUserType();
             String nickName = user.getNickName();
@@ -125,10 +132,10 @@ public class EmailCodeLoginStrategy implements LoginStrategy, CodeSender {
     }
 
     private AuthResult check(Integer status, String email, String code, String uid, String nickName, Integer userType, String avatar) {
-        if (status != 1) {
+        if (!Integer.valueOf(UserRoleEnum.STATUS_ACTIVE).equals(status)) {
             return new AuthResult(false);
         }
-        String validCode = redisTemplate.opsForValue().get("Verify:EmailCode:" + email);
+        String validCode = redisTemplate.opsForValue().get(RedisKeyConstants.VERIFY_EMAIL_CODE_PREFIX + email);
         if (validCode == null) {
             return new AuthResult(false);
         }
@@ -167,14 +174,14 @@ public class EmailCodeLoginStrategy implements LoginStrategy, CodeSender {
     public void sendPhoneCode(String phoneNum) {
         String code = genValidCode();
         // 接口防刷 - 每个手机号每分钟最多1次
-        String limiterKey = "PhoneCode:limiter:" + phoneNum;
+        String limiterKey = RedisKeyConstants.PHONE_CODE_LIMITER_PREFIX + phoneNum;
         RRateLimiter rateLimiter = redissonClient.getRateLimiter(limiterKey);
-        rateLimiter.setRate(RateType.OVERALL, 1, 1, RateIntervalUnit.MINUTES);
+        rateLimiter.setRate(RateType.OVERALL, PHONE_CODE_LIMIT_PERMITS, PHONE_CODE_LIMIT_INTERVAL_MINUTES, RateIntervalUnit.MINUTES);
         if (!rateLimiter.tryAcquire()) {
             log.warn("手机号 {} 请求过于频繁", phoneNum);
             return;
         }
         log.debug("手机登陆验证码{}", code);
-        redisTemplate.opsForValue().set("Verify:PhoneCode:" + phoneNum, code, 5, TimeUnit.MINUTES);
+        redisTemplate.opsForValue().set(RedisKeyConstants.VERIFY_PHONE_CODE_PREFIX + phoneNum, code, PHONE_CODE_TTL_MINUTES, TimeUnit.MINUTES);
     }
 }

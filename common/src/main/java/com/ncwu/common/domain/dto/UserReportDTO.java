@@ -1,6 +1,8 @@
 package com.ncwu.common.domain.dto;
 
 
+import com.ncwu.common.constant.RegexConstants;
+import com.ncwu.common.enums.ReservationStatusEnum;
 import lombok.Data;
 
 import javax.validation.constraints.Max;
@@ -31,7 +33,7 @@ public class UserReportDTO implements Serializable {
 
     // 联系方式
     @Pattern(
-            regexp = "^1[3-9]\\d{9}$",
+            regexp = RegexConstants.CHINA_MAINLAND_PHONE_REGEX,
             message = "请输入合法的中国大陆手机号"
     )
     private String contactInfo;
@@ -41,12 +43,12 @@ public class UserReportDTO implements Serializable {
     String desc;
 
     //严重程度
-    @Min(1)
-    @Max(4)
+    @Min(ReservationStatusEnum.SEVERITY_MIN)
+    @Max(ReservationStatusEnum.SEVERITY_MAX)
     int severity;
 
     //状态
-    @Pattern(regexp = "DRAFT|CONFIRMED|PROCESSING|DONE|CANCELLED", message = "status 只能是 " +
+    @Pattern(regexp = RegexConstants.RESERVATION_STATUS_ALL_REGEX, message = "status 只能是 " +
             "DRAFT、CONFIRMED、PROCESSING、DONE 或 CANCELLED")
     String status;
 

@@ -6,6 +6,10 @@ import lombok.NoArgsConstructor;
 @Data
 @NoArgsConstructor
 public class Result {
+    private static final int CODE_OK = 1;
+    private static final int CODE_FAIL = 0;
+    private static final String DEFAULT_OK_MSG = "ok";
+
     private Integer ok;
     private String msg;
 
@@ -15,10 +19,10 @@ public class Result {
     }
 
     public static Result ok() {
-        return new Result(1, "ok");
+        return new Result(CODE_OK, DEFAULT_OK_MSG);
     }
 
     public static Result fail(String msg) {
-        return new Result(0, msg);
+        return new Result(CODE_FAIL, msg);
     }
 }

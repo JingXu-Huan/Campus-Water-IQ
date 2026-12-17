@@ -20,56 +20,89 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   color: #111827;
-  background-color: #f5f6f8;
+  background-color: #f5f7fa;
 }
 
-/* 等宽对齐数字：规则二（文字无衬线，数字等宽） */
+/* 等宽对齐数字 */
 .font-num {
   font-family: 'JetBrains Mono', 'SFMono-Regular', 'Cascadia Mono', ui-monospace, Menlo, Monaco,
     Consolas, monospace;
   font-variant-numeric: tabular-nums;
 }
 
-/* 灰色底托容器：规则一（同心圆角 = 内圆角 12px + 内边距 8px = 20px） */
+/* Bento 白色卡片容器 */
+.bento-card {
+  background-color: #ffffff;
+  border: 1px solid #e5e9f0;
+  border-radius: 22px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.035);
+  transition: border-color 0.22s ease, box-shadow 0.22s var(--ease-soft);
+}
+
+.bento-card:hover {
+  border-color: #cbd5e1;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+}
+
+/* Bento 深蓝聚焦主卡 */
+.bento-dark-card {
+  background: linear-gradient(155deg, #0f1e33 0%, #162b49 100%);
+  border: 1px solid #1e3556;
+  border-radius: 22px;
+  color: #ffffff;
+  box-shadow: 0 10px 28px rgba(15, 30, 51, 0.14);
+}
+
+/* Bento 浅蓝雾面预测卡 */
+.bento-warm-card {
+  background: linear-gradient(145deg, #f8fbff 0%, #eef4fd 100%);
+  border: 1px solid #d7e5fb;
+  border-radius: 22px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.035);
+}
+
+/* 次级页面兼容容器 */
 .tray-shell {
-  background-color: #eceef2;
-  border: 1px solid #e2e5ec;
-  border-radius: 20px;
+  background-color: #eceff4;
+  border: 1px solid #e2e8f0;
+  border-radius: 22px;
   padding: 8px;
 }
 
 .tray-inner-card {
   background-color: #ffffff;
-  border: 1px solid #e5e7eb;
-  border-radius: 12px;
-  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.04);
+  border: 1px solid #e5e9f0;
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
-/* 通用页面表面卡片 */
 .soft-card {
   background: #ffffff;
-  border: 1px solid #e5e7eb;
-  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.04);
+  border: 1px solid #e5e9f0;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   transition: border-color 0.24s ease, box-shadow 0.24s var(--ease-soft);
 }
 
 .soft-card:hover {
-  border-color: #d1d5db;
-  box-shadow: 0 4px 12px rgba(17, 24, 39, 0.06);
+  border-color: #cbd5e1;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.06);
 }
 
-/* 灰阶画布背景 */
+/* 冷静微网格画布背景 */
 .water-canvas {
-  background-color: #f5f6f8;
+  background-color: #f5f7fa;
+  background-image:
+    linear-gradient(to right, rgba(15, 23, 42, 0.022) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.022) 1px, transparent 1px);
+  background-size: 32px 32px;
 }
 
 /* 灰阶侧边栏 */
 .water-sider {
-  background-color: #f8f9fb !important;
-  border-right: 1px solid #e5e7eb;
+  background-color: #f8fafc !important;
+  border-right: 1px solid #e5e9f0;
 }
 
-/* 细滚动条 */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -80,12 +113,12 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(107, 114, 128, 0.24);
+  background: rgba(100, 116, 139, 0.24);
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(107, 114, 128, 0.42);
+  background: rgba(100, 116, 139, 0.42);
 }
 
 @media (prefers-reduced-motion: reduce) {

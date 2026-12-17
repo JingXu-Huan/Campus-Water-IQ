@@ -1,14 +1,11 @@
 import { useState, useEffect } from 'react'
 import {
-  Card,
   Button,
   Tag,
   Alert,
   InputNumber,
   Select,
-  Segmented,
   Slider,
-  Collapse,
   Space,
   App as AntApp,
 } from 'antd'
@@ -17,7 +14,6 @@ import {
   PlayCircleOutlined,
   PauseCircleOutlined,
   PoweroffOutlined,
-  SettingOutlined,
   CloudOutlined,
   DeploymentUnitOutlined,
   UndoOutlined,
@@ -31,10 +27,11 @@ import {
   type IotDeviceConfig,
 } from '@/api/iot'
 import AppLayout from '@/components/AppLayout'
-import MetricCard from '@/components/MetricCard'
+import ElasticSegmented from '@/components/ElasticSegmented'
 import { PALETTE } from '@/theme/themeConfig'
 
 type SimMode = 'normal' | 'leaking' | 'burstPipe' | 'shows'
+type TwinTab = 'simulation' | 'devices' | 'topology'
 
 const CAMPUS_OPTIONS = [
   { value: 1, label: '花园校区' },
@@ -55,11 +52,11 @@ function ConfigMetric({
   unit?: string
 }) {
   return (
-    <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3">
-      <p className="text-xs text-slate-500">{label}</p>
-      <p className="mt-1 text-sm font-semibold text-slate-800">
-        {value} {unit && <span className="text-xs font-normal text-slate-400">{unit}</span>}
-      </p>
+    <div className="py-2.5 flex items-center justify-between gap-4 border-b border-[#F1F5F9] last:border-b-0">
+      <span className="text-xs text-[#64748B]">{label}</span>
+      <span className="font-num text-sm font-semibold text-[#111827] text-right">
+        {value} {unit && <span className="text-xs font-normal text-[#94A3B8]">{unit}</span>}
+      </span>
     </div>
   )
 }
@@ -67,6 +64,7 @@ function ConfigMetric({
 export default function DigitalTwin() {
   const { message: msgApi, modal } = AntApp.useApp()
 
+  const [activeTab, setActiveTab] = useState<TwinTab>('simulation')
   const [deviceCount, setDeviceCount] = useState(0)
   const [isInitialized, setIsInitialized] = useState(false)
   const [isMetersRunning, setIsMetersRunning] = useState(false)
@@ -377,319 +375,245 @@ export default function DigitalTwin() {
     buildingConfig.educationBuildings +
     buildingConfig.experimentBuildings
   const sensorCount = totalBuildings * buildingConfig.floors
-
   const currentHourBucket = Math.floor(simTime / 3600)
+  const simTimeFormatted = `${Math.floor(simTime / 3600)
+    .toString()
+    .padStart(2, '0')}:${Math.floor((simTime % 3600) / 60)
+    .toString()
+    .padStart(2, '0')}`
+
+  const simModeLabel =
+    simMode === 'normal'
+      ? '正常模式'
+      : simMode === 'leaking'
+      ? '漏水模拟'
+      : simMode === 'burstPipe'
+      ? '爆管模拟'
+      : '演示模式'
 
   return (
     <AppLayout
       headerExtra={
-        <Button
-          icon={<ReloadOutlined spin={loading} />}
-          onClick={() => {
-            fetchDeviceStatus()
-            fetchBuildingConfig()
-            fetchDeviceConfig()
-          }}
-        >
-          刷新状态
-        </Button>
+        <div className="flex items-center gap-3 flex-wrap">
+          <ElasticSegmented
+            size="md"
+            value={activeTab}
+            onChange={setActiveTab}
+            options={[
+              { value: 'simulation', label: '运行与仿真' },
+              { value: 'devices', label: '设备控制' },
+              { value: 'topology', label: '拓扑与参数' },
+            ]}
+          />
+
+          <Button
+            icon={<ReloadOutlined spin={loading} />}
+            onClick={() => {
+              fetchDeviceStatus()
+              fetchBuildingConfig()
+              fetchDeviceConfig()
+            }}
+            className="h-10 px-4 rounded-full"
+          >
+            刷新状态
+          </Button>
+        </div>
       }
     >
-      <div className="mx-auto w-full max-w-[1600px] space-y-5">
-        {/* 状态概览 */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
-          <MetricCard
-            title="设备初始化"
-            icon={<DeploymentUnitOutlined />}
-            tone={isInitialized ? 'success' : 'brand'}
-            value={isInitialized ? '已初始化' : '未初始化'}
-          />
-          <MetricCard
-            title="水表数量"
-            icon={<Droplets className="w-5 h-5" />}
-            tone="brand"
-            value={deviceCount}
-            unit="台"
-          />
-          <MetricCard
-            title="水表运行"
-            icon={isMetersRunning ? <PlayCircleOutlined /> : <PauseCircleOutlined />}
-            tone={isMetersRunning ? 'success' : 'warning'}
-            value={isMetersRunning ? '运行中' : '已停止'}
-          />
-          <MetricCard
-            title="传感器数量"
-            icon={<Activity className="w-5 h-5" />}
-            tone="indigo"
-            value={sensorCount}
-            unit="台"
-          />
-          <MetricCard
-            title="传感器运行"
-            icon={isSensorsRunning ? <PlayCircleOutlined /> : <PauseCircleOutlined />}
-            tone={isSensorsRunning ? 'success' : 'warning'}
-            value={isSensorsRunning ? '运行中' : '已停止'}
-          />
+      <div className="space-y-5">
+        {/* 第一层：紧凑 4 栏状态总览条（均衡对齐，无孤儿卡片） */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+          <div className="bento-card p-5 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-medium text-[#64748B]">拓扑初始化</div>
+              <div className="text-xl font-semibold text-[#111827] mt-1">
+                {isInitialized ? '已初始化' : '未初始化'}
+              </div>
+              <div className="font-num text-xs text-[#94A3B8] mt-1">
+                {totalBuildings} 栋 · {buildingConfig.floors} 层
+              </div>
+            </div>
+            <span
+              className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${
+                isInitialized
+                  ? 'bg-[#EEF4FD] text-[#2568D4]'
+                  : 'bg-[#F1F5F9] text-[#64748B]'
+              }`}
+            >
+              <DeploymentUnitOutlined style={{ fontSize: 18 }} />
+            </span>
+          </div>
+
+          <div className="bento-card p-5 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-medium text-[#64748B]">虚拟水表</div>
+              <div className="font-num text-xl font-semibold text-[#111827] mt-1">
+                {deviceCount} <span className="text-xs font-normal text-[#64748B]">台</span>
+              </div>
+              <div className="mt-1">
+                <Tag color={isMetersRunning ? 'processing' : 'default'} className="m-0">
+                  {isMetersRunning ? '运行中' : '已停止'}
+                </Tag>
+              </div>
+            </div>
+            <span className="w-10 h-10 rounded-full bg-[#EEF4FD] text-[#2568D4] flex items-center justify-center flex-shrink-0">
+              <Droplets size={18} />
+            </span>
+          </div>
+
+          <div className="bento-card p-5 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-medium text-[#64748B]">水质传感器</div>
+              <div className="font-num text-xl font-semibold text-[#111827] mt-1">
+                {sensorCount} <span className="text-xs font-normal text-[#64748B]">台</span>
+              </div>
+              <div className="mt-1">
+                <Tag color={isSensorsRunning ? 'processing' : 'default'} className="m-0">
+                  {isSensorsRunning ? '运行中' : '已停止'}
+                </Tag>
+              </div>
+            </div>
+            <span className="w-10 h-10 rounded-full bg-[#EEF4FD] text-[#2568D4] flex items-center justify-center flex-shrink-0">
+              <Activity size={18} />
+            </span>
+          </div>
+
+          <div className="bento-card p-5 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-medium text-[#64748B]">总管网阀门</div>
+              <div className="text-xl font-semibold text-[#111827] mt-1">
+                {isValvesOpen ? '开启正常' : '已关闭'}
+              </div>
+              <div className="mt-1">
+                <Tag color="default" className="m-0">
+                  {simModeLabel}
+                </Tag>
+              </div>
+            </div>
+            <span
+              className="w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0"
+              style={{
+                backgroundColor: isValvesOpen ? PALETTE.brandSoft : PALETTE.warningSoft,
+                color: isValvesOpen ? PALETTE.brand : PALETTE.warning,
+              }}
+            >
+              <PoweroffOutlined style={{ fontSize: 18 }} />
+            </span>
+          </div>
         </div>
 
-        {/* 楼宇规模配置 */}
-        <Card
-          variant="outlined"
-          title={
-            <div>
-              <div className="text-base font-semibold text-slate-800">楼宇拓扑配置</div>
-              <div className="text-xs font-normal text-slate-400 mt-0.5">
-                初始化前可调整设备规模；初始化后自动锁定，防止设备拓扑不一致
+        {/* 第二层：顶部胶囊条切换对应控制区 */}
+        {activeTab === 'simulation' && (
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+            {/* 左宽区：环境与工况模拟 */}
+            <div className="xl:col-span-7 bento-card p-6 space-y-6">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-base font-semibold text-[#111827]">环境与工况模拟</span>
+                <span className="px-3 py-1 rounded-full bg-[#EEF4FD] text-[#2568D4] text-xs font-semibold">
+                  {simModeLabel}
+                </span>
               </div>
-            </div>
-          }
-          extra={
-            <Tag color={isInitialized ? 'default' : 'success'} className="m-0">
-              {isInitialized ? '已锁定' : '可编辑'}
-            </Tag>
-          }
-          className="soft-card rounded-2xl"
-        >
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
-            <div>
-              <label className="block text-xs text-slate-500 mb-1.5">教学楼数量</label>
-              <InputNumber
-                min={1}
-                max={30}
-                value={buildingConfig.educationBuildings}
-                onChange={(val) =>
-                  setBuildingConfig({ ...buildingConfig, educationBuildings: val || 1 })
-                }
-                disabled={isInitialized}
-                className="w-full"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-500 mb-1.5">实验楼数量</label>
-              <InputNumber
-                min={1}
-                max={30}
-                value={buildingConfig.experimentBuildings}
-                onChange={(val) =>
-                  setBuildingConfig({ ...buildingConfig, experimentBuildings: val || 1 })
-                }
-                disabled={isInitialized}
-                className="w-full"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-500 mb-1.5">宿舍楼数量</label>
-              <InputNumber
-                min={1}
-                max={33}
-                value={buildingConfig.dormitoryBuildings}
-                onChange={(val) =>
-                  setBuildingConfig({ ...buildingConfig, dormitoryBuildings: val || 1 })
-                }
-                disabled={isInitialized}
-                className="w-full"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-500 mb-1.5">楼层数</label>
-              <InputNumber
-                min={1}
-                max={99}
-                value={buildingConfig.floors}
-                onChange={(val) => setBuildingConfig({ ...buildingConfig, floors: val || 1 })}
-                disabled={isInitialized}
-                className="w-full"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-500 mb-1.5">每层单元数</label>
-              <InputNumber
-                min={1}
-                max={999}
-                value={buildingConfig.rooms}
-                onChange={(val) => setBuildingConfig({ ...buildingConfig, rooms: val || 1 })}
-                disabled={isInitialized}
-                className="w-full"
-              />
-            </div>
-          </div>
-          <p className="text-xs text-slate-400 mt-3">
-            预计规模：{totalBuildings} 栋 × {buildingConfig.floors} 层 × {buildingConfig.rooms}{' '}
-            单元 = {totalBuildings * buildingConfig.floors * buildingConfig.rooms} 个水表 +{' '}
-            {sensorCount} 个水质传感器
-          </p>
-        </Card>
 
-        {/* IoT-device 只读 Nacos 运行参数 */}
-        <Card
-          variant="outlined"
-          title={
-            <Space>
-              <SettingOutlined className="text-primary-500" />
               <div>
-                <div className="text-base font-semibold text-slate-800">IoT-device 运行参数</div>
-                <div className="text-xs font-normal text-slate-400">
-                  只读展示当前实例已加载的 Nacos 生效配置
-                </div>
+                <div className="text-xs font-medium text-[#64748B] mb-2.5">模拟工况</div>
+                <ElasticSegmented
+                  size="md"
+                  value={simMode}
+                  onChange={(val) => handleChangeMode(val)}
+                  className="w-full grid grid-cols-4"
+                  optionClassName="text-center justify-center"
+                  options={[
+                    { value: 'normal', label: '正常模式' },
+                    { value: 'shows', label: '演示模式' },
+                    { value: 'leaking', label: '漏水模拟' },
+                    { value: 'burstPipe', label: '爆管模拟' },
+                  ]}
+                />
               </div>
-            </Space>
-          }
-          extra={
-            <Space size="small">
-              <Tag icon={<CloudOutlined />} color="blue" className="m-0">
-                Nacos 远端
-              </Tag>
-              <Tag className="m-0">只读</Tag>
-              <Button
-                size="small"
-                icon={<ReloadOutlined spin={deviceConfigLoading} />}
-                onClick={fetchDeviceConfig}
-                disabled={deviceConfigLoading}
-              >
-                刷新配置
-              </Button>
-            </Space>
-          }
-          className="soft-card rounded-2xl"
-        >
-          {deviceConfigError ? (
-            <Alert type="warning" showIcon title={deviceConfigError} />
-          ) : deviceConfig ? (
-            <>
-              <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-                <div className="rounded-xl border border-slate-200/80 bg-white p-4">
-                  <h4 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                    服务与上报
-                  </h4>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <ConfigMetric label="HTTP 端口" value={deviceConfig.port} />
-                    <ConfigMetric label="离线判定阈值" value={deviceConfig.n} unit="周期" />
-                    <ConfigMetric
-                      label="水表上报频率"
-                      value={formatConfigNumber(deviceConfig.meterReportFrequency)}
-                      unit="ms"
-                    />
-                    <ConfigMetric
-                      label="水表时间偏移"
-                      value={formatConfigNumber(deviceConfig.meterTimeOffset)}
-                      unit="ms"
-                    />
-                    <ConfigMetric
-                      label="水质上报频率"
-                      value={formatConfigNumber(deviceConfig.waterQualityReportFrequency)}
-                      unit="ms"
-                    />
-                    <ConfigMetric
-                      label="水质时间偏移"
-                      value={formatConfigNumber(deviceConfig.waterQualityReportTimeOffset)}
-                      unit="ms"
+
+              <div className="pt-5 border-t border-[#F1F5F9] space-y-5">
+                <div>
+                  <div className="flex items-center justify-between text-xs font-medium text-[#64748B] mb-2">
+                    <span>模拟时间</span>
+                    <span className="font-num text-sm font-semibold text-[#2568D4]">
+                      {simTimeFormatted}
+                    </span>
+                  </div>
+                  <Slider
+                    min={0}
+                    max={86399}
+                    value={simTime}
+                    disabled={loading}
+                    tooltip={{
+                      formatter: (val = 0) =>
+                        `${Math.floor(val / 3600)
+                          .toString()
+                          .padStart(2, '0')}:${Math.floor((val % 3600) / 60)
+                          .toString()
+                          .padStart(2, '0')}`,
+                    }}
+                    onChange={(val) => setSimTime(val)}
+                    onChangeComplete={(val) => handleChangeTime(val)}
+                  />
+                  <div className="mt-2">
+                    <ElasticSegmented
+                      size="sm"
+                      value={
+                        [0, 6, 12, 18, 24].includes(currentHourBucket)
+                          ? String(currentHourBucket)
+                          : '12'
+                      }
+                      onChange={(val) => handleChangeTime(Number(val) * 3600)}
+                      className="w-full grid grid-cols-5"
+                      optionClassName="font-num text-center justify-center py-1.5"
+                      options={[
+                        { value: '0', label: '00:00' },
+                        { value: '6', label: '06:00' },
+                        { value: '12', label: '12:00' },
+                        { value: '18', label: '18:00' },
+                        { value: '24', label: '24:00' },
+                      ]}
                     />
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-slate-200/80 bg-white p-4">
-                  <h4 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                    虚拟管网压力模型
-                  </h4>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <ConfigMetric label="初始压力 p0" value={formatConfigNumber(deviceConfig.p0)} />
-                    <ConfigMetric label="离散步长 step" value={formatConfigNumber(deviceConfig.step)} />
-                    <ConfigMetric label="最小压力 pmin" value={formatConfigNumber(deviceConfig.pmin)} />
-                    <ConfigMetric label="最大压力 pmax" value={formatConfigNumber(deviceConfig.pmax)} />
-                    <ConfigMetric
-                      label="不可信数据概率"
-                      value={formatConfigNumber(deviceConfig.pnotCredible)}
-                    />
-                  </div>
-                </div>
-
-                <div className="rounded-xl border border-slate-200/80 bg-white p-4">
-                  <h4 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                    行为参数
-                  </h4>
-                  <ConfigMetric
-                    label="早八宿舍起床比例"
-                    value={`${formatConfigNumber(deviceConfig.wakeUpDormRate * 100, 2)}%`}
+                <div>
+                  <div className="text-xs font-medium text-[#64748B] mb-2.5">模拟季节</div>
+                  <ElasticSegmented
+                    size="md"
+                    value={String(simSeason)}
+                    onChange={(val) => handleChangeSeason(Number(val))}
+                    className="w-full grid grid-cols-4"
+                    optionClassName="text-center justify-center"
+                    options={[
+                      { value: '1', label: '春季' },
+                      { value: '2', label: '夏季' },
+                      { value: '3', label: '秋季' },
+                      { value: '4', label: '冬季' },
+                    ]}
                   />
                 </div>
               </div>
-              <Alert
-                type="info"
-                showIcon
-                className="mt-4 rounded-xl"
-                title="配置来源：Nacos 的 IoT-device.yml。请在 Nacos 控制台修改参数，待动态刷新后点击“刷新配置”查看生效值。"
-              />
-            </>
-          ) : (
-            <div className="text-sm text-slate-400 py-4 text-center">
-              {deviceConfigLoading ? '正在读取 Nacos 配置...' : '尚未读取到 IoT-device 配置'}
             </div>
-          )}
-        </Card>
 
-        {/* 初始化与重置 */}
-        <Card
-          variant="outlined"
-          title={
-            <div>
-              <div className="text-base font-semibold text-slate-800">设备初始化与重置</div>
-              <div className="text-xs font-normal text-slate-400 mt-0.5">
-                首次使用请先创建设备；重置会清空设备和运行数据
-              </div>
-            </div>
-          }
-          extra={<Tag color="warning">高风险操作</Tag>}
-          className="soft-card rounded-2xl"
-        >
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <Button
-              size="large"
-              type="primary"
-              ghost
-              icon={<DeploymentUnitOutlined />}
-              disabled={loading || isInitialized}
-              onClick={handleInit}
-              className="!h-24 rounded-2xl flex flex-col items-center justify-center gap-1"
-            >
-              <span className="font-semibold">初始化设备</span>
-              <span className="text-xs opacity-75">创建虚拟水表与传感器拓扑</span>
-            </Button>
+            {/* 右窄区：核心任务启停与管网总阀 */}
+            <div className="xl:col-span-5 bento-card p-6">
+              <div className="text-base font-semibold text-[#111827] mb-2">任务与管网总阀</div>
 
-            <Button
-              size="large"
-              danger
-              icon={<UndoOutlined />}
-              disabled={loading || !isInitialized || isAnyTaskRunning}
-              onClick={handleReset}
-              className="!h-24 rounded-2xl flex flex-col items-center justify-center gap-1"
-            >
-              <span className="font-semibold">重置设备</span>
-              <span className="text-xs opacity-75">
-                {isAnyTaskRunning ? '请先停止运行中的设备任务' : '清除所有设备与运行数据'}
-              </span>
-            </Button>
-          </div>
-        </Card>
-
-        {/* 水表与传感器控制（可折叠精细控制） */}
-        <Collapse
-          className="bg-transparent border-none space-y-4"
-          items={[
-            {
-              key: 'meter',
-              className: 'soft-card !rounded-2xl overflow-hidden',
-              label: (
-                <div className="flex items-center justify-between flex-wrap gap-3 pr-2">
-                  <Space>
-                    <div className="w-9 h-9 rounded-xl bg-primary-50 text-primary-500 flex items-center justify-center">
-                      <Droplets className="w-4 h-4" />
+              <div className="divide-y divide-[#F1F5F9]">
+                <div className="py-4 flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-3">
+                    <span className="w-9 h-9 rounded-full bg-[#EEF4FD] text-[#2568D4] flex items-center justify-center flex-shrink-0">
+                      <Droplets size={16} />
+                    </span>
+                    <div>
+                      <div className="text-sm font-semibold text-[#111827]">水表采集任务</div>
+                      <div className="text-xs text-[#64748B]">
+                        {isMetersRunning ? '上报运行中' : '已停止上报'}
+                      </div>
                     </div>
-                    <span className="font-semibold text-slate-800">水表控制</span>
-                    <Tag color={isMetersRunning ? 'success' : 'default'} className="m-0">
-                      {isMetersRunning ? '运行中' : '已停止'}
-                    </Tag>
-                  </Space>
-                  <Space size="small" onClick={(e) => e.stopPropagation()}>
+                  </div>
+                  <Space size="small">
                     <Button
                       size="small"
                       type="primary"
@@ -702,7 +626,7 @@ export default function DigitalTwin() {
                         })
                       }}
                     >
-                      开启全部
+                      开启
                     </Button>
                     <Button
                       size="small"
@@ -710,150 +634,24 @@ export default function DigitalTwin() {
                       disabled={!isMetersRunning}
                       onClick={handleStopMeters}
                     >
-                      停止全部
-                    </Button>
-                    <Button
-                      size="small"
-                      danger
-                      icon={<DisconnectOutlined />}
-                      disabled={loading || !isInitialized}
-                      onClick={() => {
-                        modal.confirm({
-                          title: '确认水表全部下线？',
-                          okText: '确认',
-                          okButtonProps: { danger: true },
-                          cancelText: '取消',
-                          onOk: async () => {
-                            const res = await iotApi.offlineMeters([])
-                            notifyResult(res, '水表已全部下线')
-                            if (res.success) fetchDeviceStatus()
-                          },
-                        })
-                      }}
-                    >
-                      全部下线
+                      停止
                     </Button>
                   </Space>
                 </div>
-              ),
-              children: (
-                <div className="pt-2 space-y-3">
-                  <div className="text-xs font-medium text-slate-500">单台水表精细控制</div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    <Select
-                      value={meterOfflineSelect.campus}
-                      onChange={(val) =>
-                        setMeterOfflineSelect({
-                          ...meterOfflineSelect,
-                          campus: val,
-                          building: 1,
-                          floor: 1,
-                          unit: 1,
-                        })
-                      }
-                      options={CAMPUS_OPTIONS}
-                    />
-                    <Select
-                      value={meterOfflineSelect.building}
-                      onChange={(val) =>
-                        setMeterOfflineSelect({
-                          ...meterOfflineSelect,
-                          building: val,
-                          floor: 1,
-                          unit: 1,
-                        })
-                      }
-                      options={Array.from({ length: totalBuildings }, (_, i) => ({
-                        value: i + 1,
-                        label: `${i + 1}号楼`,
-                      }))}
-                    />
-                    <Select
-                      value={meterOfflineSelect.floor}
-                      onChange={(val) =>
-                        setMeterOfflineSelect({
-                          ...meterOfflineSelect,
-                          floor: val,
-                          unit: 1,
-                        })
-                      }
-                      options={Array.from({ length: buildingConfig.floors }, (_, i) => ({
-                        value: i + 1,
-                        label: `${i + 1}层`,
-                      }))}
-                    />
-                    <Select
-                      value={meterOfflineSelect.unit}
-                      onChange={(val) =>
-                        setMeterOfflineSelect({ ...meterOfflineSelect, unit: val })
-                      }
-                      options={Array.from({ length: buildingConfig.rooms }, (_, i) => ({
-                        value: i + 1,
-                        label: `${i + 1}室`,
-                      }))}
-                    />
-                  </div>
-                  <Space className="w-full" size="small">
-                    <Button
-                      disabled={loading || !isInitialized}
-                      onClick={() => {
-                        const deviceId = generateDeviceId(
-                          meterOfflineSelect.campus,
-                          meterOfflineSelect.building,
-                          meterOfflineSelect.floor,
-                          meterOfflineSelect.unit
-                        )
-                        iotApi.startMeters([deviceId]).then((res) => {
-                          notifyResult(res, `水表 ${deviceId} 已开启`)
-                          if (res.success) fetchDeviceStatus()
-                        })
-                      }}
-                    >
-                      开启此设备
-                    </Button>
-                    <Button
-                      disabled={loading}
-                      onClick={() => {
-                        const deviceId = generateDeviceId(
-                          meterOfflineSelect.campus,
-                          meterOfflineSelect.building,
-                          meterOfflineSelect.floor,
-                          meterOfflineSelect.unit
-                        )
-                        iotApi.stopMeters([deviceId]).then((res) => {
-                          notifyResult(res, `水表 ${deviceId} 已停止`)
-                          if (res.success) fetchDeviceStatus()
-                        })
-                      }}
-                    >
-                      停止此设备
-                    </Button>
-                    <Button
-                      danger
-                      disabled={loading || !isInitialized}
-                      onClick={handleOfflineMeters}
-                    >
-                      下线此设备
-                    </Button>
-                  </Space>
-                </div>
-              ),
-            },
-            {
-              key: 'sensor',
-              className: 'soft-card !rounded-2xl overflow-hidden',
-              label: (
-                <div className="flex items-center justify-between flex-wrap gap-3 pr-2">
-                  <Space>
-                    <div className="w-9 h-9 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center">
-                      <Activity className="w-4 h-4" />
+
+                <div className="py-4 flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-3">
+                    <span className="w-9 h-9 rounded-full bg-[#EEF4FD] text-[#2568D4] flex items-center justify-center flex-shrink-0">
+                      <Activity size={16} />
+                    </span>
+                    <div>
+                      <div className="text-sm font-semibold text-[#111827]">水质传感器任务</div>
+                      <div className="text-xs text-[#64748B]">
+                        {isSensorsRunning ? '上报运行中' : '已停止上报'}
+                      </div>
                     </div>
-                    <span className="font-semibold text-slate-800">水质传感器控制</span>
-                    <Tag color={isSensorsRunning ? 'success' : 'default'} className="m-0">
-                      {isSensorsRunning ? '运行中' : '已停止'}
-                    </Tag>
-                  </Space>
-                  <Space size="small" onClick={(e) => e.stopPropagation()}>
+                  </div>
+                  <Space size="small">
                     <Button
                       size="small"
                       type="primary"
@@ -866,7 +664,7 @@ export default function DigitalTwin() {
                         })
                       }}
                     >
-                      开启全部
+                      开启
                     </Button>
                     <Button
                       size="small"
@@ -874,256 +672,508 @@ export default function DigitalTwin() {
                       disabled={!isSensorsRunning}
                       onClick={handleStopSensors}
                     >
-                      停止全部
-                    </Button>
-                    <Button
-                      size="small"
-                      danger
-                      icon={<DisconnectOutlined />}
-                      disabled={loading || !isInitialized}
-                      onClick={() => {
-                        modal.confirm({
-                          title: '确认传感器全部下线？',
-                          okText: '确认',
-                          okButtonProps: { danger: true },
-                          cancelText: '取消',
-                          onOk: async () => {
-                            const res = await iotApi.offlineSensors([])
-                            notifyResult(res, '传感器已全部下线')
-                            if (res.success) fetchDeviceStatus()
-                          },
-                        })
-                      }}
-                    >
-                      全部下线
+                      停止
                     </Button>
                   </Space>
                 </div>
-              ),
-              children: (
-                <div className="pt-2 space-y-3">
-                  <div className="text-xs font-medium text-slate-500">单台传感器精细控制</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <Select
-                      value={sensorOfflineSelect.campus}
-                      onChange={(val) =>
-                        setSensorOfflineSelect({
-                          ...sensorOfflineSelect,
-                          campus: val,
-                          building: 1,
-                          floor: 1,
-                        })
-                      }
-                      options={CAMPUS_OPTIONS}
-                    />
-                    <Select
-                      value={sensorOfflineSelect.building}
-                      onChange={(val) =>
-                        setSensorOfflineSelect({
-                          ...sensorOfflineSelect,
-                          building: val,
-                          floor: 1,
-                        })
-                      }
-                      options={Array.from({ length: totalBuildings }, (_, i) => ({
-                        value: i + 1,
-                        label: `${i + 1}号楼`,
-                      }))}
-                    />
-                    <Select
-                      value={sensorOfflineSelect.floor}
-                      onChange={(val) =>
-                        setSensorOfflineSelect({ ...sensorOfflineSelect, floor: val })
-                      }
-                      options={Array.from({ length: buildingConfig.floors }, (_, i) => ({
-                        value: i + 1,
-                        label: `${i + 1}层`,
-                      }))}
-                    />
+
+                <div className="py-4 pb-1 flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-3">
+                    <span
+                      className="w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0"
+                      style={{
+                        backgroundColor: isValvesOpen ? PALETTE.brandSoft : PALETTE.warningSoft,
+                        color: isValvesOpen ? PALETTE.brand : PALETTE.warning,
+                      }}
+                    >
+                      <PoweroffOutlined />
+                    </span>
+                    <div>
+                      <div className="text-sm font-semibold text-[#111827]">总管网阀门</div>
+                      <div className="text-xs text-[#64748B]">
+                        {isValvesOpen ? '开启 · 供水正常' : '关闭 · 供水已暂停'}
+                      </div>
+                    </div>
                   </div>
-                  <Space size="small">
-                    <Button
-                      disabled={loading || !isInitialized}
-                      onClick={() => {
-                        const deviceId = generateWaterQualitySensorId(
-                          sensorOfflineSelect.campus,
-                          sensorOfflineSelect.building,
-                          sensorOfflineSelect.floor
-                        )
-                        iotApi.startSensors([deviceId]).then((res) => {
-                          notifyResult(res, `传感器 ${deviceId} 已开启`)
-                          if (res.success) fetchDeviceStatus()
-                        })
-                      }}
-                    >
-                      开启此设备
-                    </Button>
-                    <Button
-                      disabled={loading}
-                      onClick={() => {
-                        const deviceId = generateWaterQualitySensorId(
-                          sensorOfflineSelect.campus,
-                          sensorOfflineSelect.building,
-                          sensorOfflineSelect.floor
-                        )
-                        iotApi.stopSensors([deviceId]).then((res) => {
-                          notifyResult(res, `传感器 ${deviceId} 已停止`)
-                          if (res.success) fetchDeviceStatus()
-                        })
-                      }}
-                    >
-                      停止此设备
-                    </Button>
-                    <Button
-                      danger
-                      disabled={loading || !isInitialized}
-                      onClick={handleOfflineSensors}
-                    >
-                      下线此设备
-                    </Button>
-                  </Space>
-                </div>
-              ),
-            },
-          ]}
-        />
-
-        {/* 阀门控制 */}
-        <Card variant="outlined" className="soft-card rounded-2xl">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div
-                className="w-11 h-11 rounded-xl flex items-center justify-center text-lg"
-                style={{
-                  backgroundColor: isValvesOpen ? PALETTE.successSoft : PALETTE.warningSoft,
-                  color: isValvesOpen ? PALETTE.success : PALETTE.warning,
-                }}
-              >
-                <PoweroffOutlined />
-              </div>
-              <div>
-                <div className="text-base font-semibold text-slate-800">总管网阀门控制</div>
-                <div className="text-xs text-slate-500 mt-0.5">
-                  当前状态：{isValvesOpen ? '开启 · 供水正常' : '关闭 · 供水已暂停'}
+                  <Button
+                    size="small"
+                    type={isValvesOpen ? 'default' : 'primary'}
+                    danger={isValvesOpen}
+                    disabled={loading || !isInitialized}
+                    onClick={handleToggleValves}
+                  >
+                    {isValvesOpen ? '关闭总阀' : '开启总阀'}
+                  </Button>
                 </div>
               </div>
             </div>
-            <Button
-              size="large"
-              type={isValvesOpen ? 'default' : 'primary'}
-              danger={isValvesOpen}
-              icon={<PoweroffOutlined />}
-              disabled={loading || !isInitialized}
-              onClick={handleToggleValves}
-            >
-              {isValvesOpen ? '关闭所有阀门' : '开启所有阀门'}
-            </Button>
           </div>
-        </Card>
+        )}
 
-        {/* 模拟模式、时间与季节 */}
-        <Card
-          variant="outlined"
-          title={<span className="text-base font-semibold text-slate-800">环境与工况模拟</span>}
-          extra={
-            <Tag color="blue" className="m-0">
-              当前模式：
-              {simMode === 'normal'
-                ? '正常模式'
-                : simMode === 'leaking'
-                ? '漏水模拟'
-                : simMode === 'burstPipe'
-                ? '爆管模拟'
-                : '演示模式'}
-            </Tag>
-          }
-          className="soft-card rounded-2xl"
-        >
-          <div className="mb-6">
-            <div className="text-xs font-medium text-slate-500 mb-2">模拟工况</div>
-            <Segmented
-              block
-              size="large"
-              value={simMode}
-              disabled={loading}
-              onChange={(val) => handleChangeMode(val as SimMode)}
-              options={[
-                { label: '正常模式', value: 'normal' },
-                { label: '演示模式', value: 'shows' },
-                { label: '漏水模拟', value: 'leaking' },
-                { label: '爆管模拟', value: 'burstPipe' },
-              ]}
-            />
-          </div>
+        {activeTab === 'devices' && (
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+            {/* 左宽区：单台水表与传感器精细控制 */}
+            <div className="xl:col-span-7 space-y-5">
+              <div className="bento-card p-6 space-y-4">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-8 h-8 rounded-full bg-[#EEF4FD] text-[#2568D4] flex items-center justify-center">
+                      <Droplets size={16} />
+                    </span>
+                    <span className="text-base font-semibold text-[#111827]">水表精细控制</span>
+                  </div>
+                  <Button
+                    size="small"
+                    danger
+                    icon={<DisconnectOutlined />}
+                    disabled={loading || !isInitialized}
+                    onClick={() => {
+                      modal.confirm({
+                        title: '确认水表全部下线？',
+                        okText: '确认',
+                        okButtonProps: { danger: true },
+                        cancelText: '取消',
+                        onOk: async () => {
+                          const res = await iotApi.offlineMeters([])
+                          notifyResult(res, '水表已全部下线')
+                          if (res.success) fetchDeviceStatus()
+                        },
+                      })
+                    }}
+                  >
+                    水表全部下线
+                  </Button>
+                </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-slate-100">
-            <div>
-              <div className="flex items-center justify-between text-xs font-medium text-slate-600 mb-2">
-                <span>模拟时间</span>
-                <span className="text-sm font-semibold text-primary-600 font-mono">
-                  {Math.floor(simTime / 3600)
-                    .toString()
-                    .padStart(2, '0')}
-                  :
-                  {Math.floor((simTime % 3600) / 60)
-                    .toString()
-                    .padStart(2, '0')}
-                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <Select
+                    value={meterOfflineSelect.campus}
+                    onChange={(val) =>
+                      setMeterOfflineSelect({
+                        ...meterOfflineSelect,
+                        campus: val,
+                        building: 1,
+                        floor: 1,
+                        unit: 1,
+                      })
+                    }
+                    options={CAMPUS_OPTIONS}
+                  />
+                  <Select
+                    value={meterOfflineSelect.building}
+                    onChange={(val) =>
+                      setMeterOfflineSelect({
+                        ...meterOfflineSelect,
+                        building: val,
+                        floor: 1,
+                        unit: 1,
+                      })
+                    }
+                    options={Array.from({ length: totalBuildings }, (_, i) => ({
+                      value: i + 1,
+                      label: `${i + 1}号楼`,
+                    }))}
+                  />
+                  <Select
+                    value={meterOfflineSelect.floor}
+                    onChange={(val) =>
+                      setMeterOfflineSelect({
+                        ...meterOfflineSelect,
+                        floor: val,
+                        unit: 1,
+                      })
+                    }
+                    options={Array.from({ length: buildingConfig.floors }, (_, i) => ({
+                      value: i + 1,
+                      label: `${i + 1}层`,
+                    }))}
+                  />
+                  <Select
+                    value={meterOfflineSelect.unit}
+                    onChange={(val) =>
+                      setMeterOfflineSelect({ ...meterOfflineSelect, unit: val })
+                    }
+                    options={Array.from({ length: buildingConfig.rooms }, (_, i) => ({
+                      value: i + 1,
+                      label: `${i + 1}室`,
+                    }))}
+                  />
+                </div>
+
+                <Space size="small" wrap>
+                  <Button
+                    type="primary"
+                    disabled={loading || !isInitialized}
+                    onClick={() => {
+                      const deviceId = generateDeviceId(
+                        meterOfflineSelect.campus,
+                        meterOfflineSelect.building,
+                        meterOfflineSelect.floor,
+                        meterOfflineSelect.unit
+                      )
+                      iotApi.startMeters([deviceId]).then((res) => {
+                        notifyResult(res, `水表 ${deviceId} 已开启`)
+                        if (res.success) fetchDeviceStatus()
+                      })
+                    }}
+                  >
+                    开启此设备
+                  </Button>
+                  <Button
+                    disabled={loading}
+                    onClick={() => {
+                      const deviceId = generateDeviceId(
+                        meterOfflineSelect.campus,
+                        meterOfflineSelect.building,
+                        meterOfflineSelect.floor,
+                        meterOfflineSelect.unit
+                      )
+                      iotApi.stopMeters([deviceId]).then((res) => {
+                        notifyResult(res, `水表 ${deviceId} 已停止`)
+                        if (res.success) fetchDeviceStatus()
+                      })
+                    }}
+                  >
+                    停止此设备
+                  </Button>
+                  <Button
+                    danger
+                    disabled={loading || !isInitialized}
+                    onClick={handleOfflineMeters}
+                  >
+                    下线此设备
+                  </Button>
+                </Space>
               </div>
-              <Slider
-                min={0}
-                max={86399}
-                value={simTime}
-                disabled={loading}
-                tooltip={{
-                  formatter: (val = 0) =>
-                    `${Math.floor(val / 3600)
-                      .toString()
-                      .padStart(2, '0')}:${Math.floor((val % 3600) / 60)
-                      .toString()
-                      .padStart(2, '0')}`,
-                }}
-                onChange={(val) => setSimTime(val)}
-                onChangeComplete={(val) => handleChangeTime(val)}
-              />
-              <Segmented
-                block
-                size="small"
-                disabled={loading}
-                value={
-                  [0, 6, 12, 18, 24].includes(currentHourBucket) ? currentHourBucket : undefined
-                }
-                onChange={(val) => handleChangeTime(Number(val) * 3600)}
-                options={[
-                  { label: '凌晨 00:00', value: 0 },
-                  { label: '早间 06:00', value: 6 },
-                  { label: '正午 12:00', value: 12 },
-                  { label: '傍晚 18:00', value: 18 },
-                  { label: '深夜 24:00', value: 24 },
-                ]}
-              />
+
+              <div className="bento-card p-6 space-y-4">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-8 h-8 rounded-full bg-[#EEF4FD] text-[#2568D4] flex items-center justify-center">
+                      <Activity size={16} />
+                    </span>
+                    <span className="text-base font-semibold text-[#111827]">水质传感器精细控制</span>
+                  </div>
+                  <Button
+                    size="small"
+                    danger
+                    icon={<DisconnectOutlined />}
+                    disabled={loading || !isInitialized}
+                    onClick={() => {
+                      modal.confirm({
+                        title: '确认传感器全部下线？',
+                        okText: '确认',
+                        okButtonProps: { danger: true },
+                        cancelText: '取消',
+                        onOk: async () => {
+                          const res = await iotApi.offlineSensors([])
+                          notifyResult(res, '传感器已全部下线')
+                          if (res.success) fetchDeviceStatus()
+                        },
+                      })
+                    }}
+                  >
+                    传感器全部下线
+                  </Button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <Select
+                    value={sensorOfflineSelect.campus}
+                    onChange={(val) =>
+                      setSensorOfflineSelect({
+                        ...sensorOfflineSelect,
+                        campus: val,
+                        building: 1,
+                        floor: 1,
+                      })
+                    }
+                    options={CAMPUS_OPTIONS}
+                  />
+                  <Select
+                    value={sensorOfflineSelect.building}
+                    onChange={(val) =>
+                      setSensorOfflineSelect({
+                        ...sensorOfflineSelect,
+                        building: val,
+                        floor: 1,
+                      })
+                    }
+                    options={Array.from({ length: totalBuildings }, (_, i) => ({
+                      value: i + 1,
+                      label: `${i + 1}号楼`,
+                    }))}
+                  />
+                  <Select
+                    value={sensorOfflineSelect.floor}
+                    onChange={(val) =>
+                      setSensorOfflineSelect({ ...sensorOfflineSelect, floor: val })
+                    }
+                    options={Array.from({ length: buildingConfig.floors }, (_, i) => ({
+                      value: i + 1,
+                      label: `${i + 1}层`,
+                    }))}
+                  />
+                </div>
+
+                <Space size="small" wrap>
+                  <Button
+                    type="primary"
+                    disabled={loading || !isInitialized}
+                    onClick={() => {
+                      const deviceId = generateWaterQualitySensorId(
+                        sensorOfflineSelect.campus,
+                        sensorOfflineSelect.building,
+                        sensorOfflineSelect.floor
+                      )
+                      iotApi.startSensors([deviceId]).then((res) => {
+                        notifyResult(res, `传感器 ${deviceId} 已开启`)
+                        if (res.success) fetchDeviceStatus()
+                      })
+                    }}
+                  >
+                    开启此设备
+                  </Button>
+                  <Button
+                    disabled={loading}
+                    onClick={() => {
+                      const deviceId = generateWaterQualitySensorId(
+                        sensorOfflineSelect.campus,
+                        sensorOfflineSelect.building,
+                        sensorOfflineSelect.floor
+                      )
+                      iotApi.stopSensors([deviceId]).then((res) => {
+                        notifyResult(res, `传感器 ${deviceId} 已停止`)
+                        if (res.success) fetchDeviceStatus()
+                      })
+                    }}
+                  >
+                    停止此设备
+                  </Button>
+                  <Button
+                    danger
+                    disabled={loading || !isInitialized}
+                    onClick={handleOfflineSensors}
+                  >
+                    下线此设备
+                  </Button>
+                </Space>
+              </div>
             </div>
 
-            <div>
-              <div className="text-xs font-medium text-slate-600 mb-2">模拟季节</div>
-              <div className="pt-2">
-                <Segmented
-                  block
+            {/* 右窄区：生命周期高风险操作 */}
+            <div className="xl:col-span-5 bento-card p-6 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-base font-semibold text-[#111827]">设备初始化与重置</span>
+                <Tag color="warning" className="m-0">
+                  高风险操作
+                </Tag>
+              </div>
+
+              <div className="space-y-3">
+                <Button
                   size="large"
-                  value={simSeason}
-                  disabled={loading}
-                  onChange={(val) => handleChangeSeason(Number(val))}
-                  options={[
-                    { label: '春季', value: 1 },
-                    { label: '夏季', value: 2 },
-                    { label: '秋季', value: 3 },
-                    { label: '冬季', value: 4 },
-                  ]}
-                />
+                  type="primary"
+                  ghost
+                  icon={<DeploymentUnitOutlined />}
+                  disabled={loading || isInitialized}
+                  onClick={handleInit}
+                  className="w-full !h-20 !rounded-[16px] flex flex-col items-center justify-center gap-0.5"
+                >
+                  <span className="font-semibold">初始化设备</span>
+                  <span className="text-xs opacity-75">按楼宇拓扑创建虚拟设备</span>
+                </Button>
+
+                <Button
+                  size="large"
+                  danger
+                  icon={<UndoOutlined />}
+                  disabled={loading || !isInitialized || isAnyTaskRunning}
+                  onClick={handleReset}
+                  className="w-full !h-20 !rounded-[16px] flex flex-col items-center justify-center gap-0.5"
+                >
+                  <span className="font-semibold">重置设备</span>
+                  <span className="text-xs opacity-75">
+                    {isAnyTaskRunning ? '请先停止运行中的设备任务' : '清除所有设备与运行数据'}
+                  </span>
+                </Button>
               </div>
             </div>
           </div>
-        </Card>
+        )}
+
+        {activeTab === 'topology' && (
+          <div className="space-y-5">
+            {/* 楼宇拓扑配置 */}
+            <div className="bento-card p-6">
+              <div className="flex items-center justify-between gap-3 mb-4">
+                <span className="text-base font-semibold text-[#111827]">楼宇拓扑配置</span>
+                <Tag color={isInitialized ? 'default' : 'processing'} className="m-0">
+                  {isInitialized ? '已锁定' : '可编辑'}
+                </Tag>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
+                <div>
+                  <label className="block text-xs text-[#64748B] mb-1.5">教学楼数量</label>
+                  <InputNumber
+                    min={1}
+                    max={30}
+                    value={buildingConfig.educationBuildings}
+                    onChange={(val) =>
+                      setBuildingConfig({ ...buildingConfig, educationBuildings: val || 1 })
+                    }
+                    disabled={isInitialized}
+                    className="w-full font-num"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-[#64748B] mb-1.5">实验楼数量</label>
+                  <InputNumber
+                    min={1}
+                    max={30}
+                    value={buildingConfig.experimentBuildings}
+                    onChange={(val) =>
+                      setBuildingConfig({ ...buildingConfig, experimentBuildings: val || 1 })
+                    }
+                    disabled={isInitialized}
+                    className="w-full font-num"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-[#64748B] mb-1.5">宿舍楼数量</label>
+                  <InputNumber
+                    min={1}
+                    max={33}
+                    value={buildingConfig.dormitoryBuildings}
+                    onChange={(val) =>
+                      setBuildingConfig({ ...buildingConfig, dormitoryBuildings: val || 1 })
+                    }
+                    disabled={isInitialized}
+                    className="w-full font-num"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-[#64748B] mb-1.5">楼层数</label>
+                  <InputNumber
+                    min={1}
+                    max={99}
+                    value={buildingConfig.floors}
+                    onChange={(val) => setBuildingConfig({ ...buildingConfig, floors: val || 1 })}
+                    disabled={isInitialized}
+                    className="w-full font-num"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-[#64748B] mb-1.5">每层单元数</label>
+                  <InputNumber
+                    min={1}
+                    max={999}
+                    value={buildingConfig.rooms}
+                    onChange={(val) => setBuildingConfig({ ...buildingConfig, rooms: val || 1 })}
+                    disabled={isInitialized}
+                    className="w-full font-num"
+                  />
+                </div>
+              </div>
+              <p className="font-num text-xs text-[#64748B] mt-4 mb-0">
+                预计规模：{totalBuildings} 栋 × {buildingConfig.floors} 层 × {buildingConfig.rooms}{' '}
+                单元 = {totalBuildings * buildingConfig.floors * buildingConfig.rooms} 个水表 +{' '}
+                {sensorCount} 个水质传感器
+              </p>
+            </div>
+
+            {/* IoT-device 只读 Nacos 运行参数 */}
+            <div className="bento-card p-6">
+              <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
+                <span className="text-base font-semibold text-[#111827]">
+                  IoT-device 运行参数
+                </span>
+                <Space size="small">
+                  <Tag icon={<CloudOutlined />} color="processing" className="m-0">
+                    Nacos 远端只读
+                  </Tag>
+                  <Button
+                    size="small"
+                    icon={<ReloadOutlined spin={deviceConfigLoading} />}
+                    onClick={fetchDeviceConfig}
+                    disabled={deviceConfigLoading}
+                  >
+                    刷新配置
+                  </Button>
+                </Space>
+              </div>
+
+              {deviceConfigError ? (
+                <Alert type="warning" showIcon title={deviceConfigError} />
+              ) : deviceConfig ? (
+                <div className="grid grid-cols-1 xl:grid-cols-3 gap-8 pt-2">
+                  <div>
+                    <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#2568D4]">
+                      服务与上报
+                    </h4>
+                    <div>
+                      <ConfigMetric label="HTTP 端口" value={deviceConfig.port} />
+                      <ConfigMetric label="离线判定阈值" value={deviceConfig.n} unit="周期" />
+                      <ConfigMetric
+                        label="水表上报频率"
+                        value={formatConfigNumber(deviceConfig.meterReportFrequency)}
+                        unit="ms"
+                      />
+                      <ConfigMetric
+                        label="水表时间偏移"
+                        value={formatConfigNumber(deviceConfig.meterTimeOffset)}
+                        unit="ms"
+                      />
+                      <ConfigMetric
+                        label="水质上报频率"
+                        value={formatConfigNumber(deviceConfig.waterQualityReportFrequency)}
+                        unit="ms"
+                      />
+                      <ConfigMetric
+                        label="水质时间偏移"
+                        value={formatConfigNumber(deviceConfig.waterQualityReportTimeOffset)}
+                        unit="ms"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="xl:border-l xl:border-[#F1F5F9] xl:pl-8">
+                    <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#2568D4]">
+                      虚拟管网压力模型
+                    </h4>
+                    <div>
+                      <ConfigMetric label="初始压力 p0" value={formatConfigNumber(deviceConfig.p0)} />
+                      <ConfigMetric label="离散步长 step" value={formatConfigNumber(deviceConfig.step)} />
+                      <ConfigMetric label="最小压力 pmin" value={formatConfigNumber(deviceConfig.pmin)} />
+                      <ConfigMetric label="最大压力 pmax" value={formatConfigNumber(deviceConfig.pmax)} />
+                      <ConfigMetric
+                        label="不可信数据概率"
+                        value={formatConfigNumber(deviceConfig.pnotCredible)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="xl:border-l xl:border-[#F1F5F9] xl:pl-8">
+                    <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#2568D4]">
+                      行为参数
+                    </h4>
+                    <div>
+                      <ConfigMetric
+                        label="早八宿舍起床比例"
+                        value={`${formatConfigNumber(deviceConfig.wakeUpDormRate * 100, 2)}%`}
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="text-sm text-[#94A3B8] py-4 text-center">
+                  {deviceConfigLoading ? '正在读取 Nacos 配置...' : '尚未读取到 IoT-device 配置'}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </AppLayout>
   )

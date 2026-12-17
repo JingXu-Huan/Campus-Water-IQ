@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, type ReactNode } from 'react'
 import { Card, Tag, Button, Modal, Progress, Empty, Spin, Space, Collapse } from 'antd'
+import { LayoutGroup, motion } from 'framer-motion'
 import {
   ReloadOutlined,
   BankOutlined,
@@ -9,6 +10,7 @@ import {
   DisconnectOutlined,
   DashboardOutlined,
   ExperimentTwoTone,
+  EnvironmentOutlined,
 } from '@ant-design/icons'
 import { Droplets, Activity, Waves, Gauge } from 'lucide-react'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer } from 'recharts'
@@ -272,49 +274,74 @@ export default function Monitoring() {
   return (
     <AppLayout
       siderExtra={(collapsed) => (
-        <div className="px-3">
+        <div>
           {!collapsed && (
-            <div className="px-2 pb-2 text-[11px] font-medium uppercase tracking-widest text-slate-400/80">
+            <div className="px-3 pb-2 text-[11px] font-medium uppercase tracking-wider text-[#94A3B8]">
               切换校区
             </div>
           )}
-          <div className="space-y-1 mb-4">
-            {campuses.map((campus) => {
-              const active = selectedCampus === campus.id
-              return (
-                <button
-                  key={campus.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedCampus(campus.id)
-                    setSelectedBuilding(null)
-                  }}
-                  title={collapsed ? campus.name : undefined}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left transition-colors ${
-                    active
-                      ? 'bg-sky-200/15 text-sky-100 border border-sky-200/20'
-                      : 'text-slate-300/80 hover:bg-white/10 hover:text-white border border-transparent'
-                  } ${collapsed ? 'justify-center' : ''}`}
-                >
-                  <span
-                    className={`w-2 h-2 rounded-full flex-shrink-0 ${
-                      active ? 'bg-sky-300' : 'bg-slate-500'
+          <LayoutGroup id="monitoring-campus-sider">
+            <div className="space-y-1 mb-4 relative">
+              {campuses.map((campus) => {
+                const active = selectedCampus === campus.id
+                return (
+                  <motion.button
+                    key={campus.id}
+                    type="button"
+                    whileTap={{ scale: 0.97 }}
+                    onClick={() => {
+                      setSelectedCampus(campus.id)
+                      setSelectedBuilding(null)
+                    }}
+                    title={collapsed ? campus.name : undefined}
+                    className={`relative w-full h-10 px-3 rounded-full flex items-center gap-3 text-left transition-colors select-none ${
+                      collapsed ? 'justify-center px-0' : ''
+                    } ${
+                      active
+                        ? 'text-[#2568D4] font-semibold'
+                        : 'text-[#475569] hover:text-[#111827] hover:bg-[#F1F5F9]/80 font-medium'
                     }`}
-                  />
-                  {!collapsed && (
-                    <div className="flex-1 min-w-0 flex items-center justify-between">
-                      <span className="text-sm font-medium truncate">{campus.name}</span>
-                      <span className="text-[11px] text-slate-400">{campus.code}</span>
-                    </div>
-                  )}
-                </button>
-              )
-            })}
-          </div>
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="monitoring-campus-sider-pill"
+                        transition={{
+                          type: 'spring',
+                          stiffness: 480,
+                          damping: 30,
+                          mass: 0.85,
+                        }}
+                        className="absolute inset-0 rounded-full bg-[#EEF4FD] border border-[#D4E4FA]"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span
+                      className="relative z-10 w-5 h-5 flex items-center justify-center flex-shrink-0 transition-colors"
+                      style={{ color: active ? '#2568D4' : '#64748B' }}
+                    >
+                      <EnvironmentOutlined style={{ fontSize: 18 }} />
+                    </span>
+                    {!collapsed && (
+                      <div className="relative z-10 flex-1 min-w-0 flex items-center justify-between gap-2">
+                        <span className="text-sm truncate">{campus.name}</span>
+                        <span
+                          className={`font-num text-[11px] ${
+                            active ? 'text-[#2568D4]' : 'text-[#94A3B8]'
+                          }`}
+                        >
+                          {campus.code}
+                        </span>
+                      </div>
+                    )}
+                  </motion.button>
+                )
+              })}
+            </div>
+          </LayoutGroup>
 
           {!collapsed && (
             <>
-              <div className="px-2 pb-2 text-[11px] font-medium uppercase tracking-widest text-slate-400/80">
+              <div className="px-3 pb-2 text-[11px] font-medium uppercase tracking-wider text-[#94A3B8]">
                 楼宇列表
               </div>
               {loadingBuildings ? (
@@ -322,49 +349,67 @@ export default function Monitoring() {
                   <Spin size="small" />
                 </div>
               ) : (
-                <Collapse
-                  ghost
-                  size="small"
-                  defaultActiveKey={['education', 'experiment', 'dormitory']}
-                  items={(['education', 'experiment', 'dormitory'] as BuildingType[])
-                    .map((type) => {
-                      const typeBuildings = buildings.filter((b) => b.type === type)
-                      if (typeBuildings.length === 0) return null
-                      const config = BUILDING_TYPE_CONFIG[type]
-                      return {
-                        key: type,
-                        label: (
-                          <span className="text-xs font-medium text-slate-200 flex items-center gap-2">
-                            {config.icon}
-                            <span>{config.name}</span>
-                            <span className="text-slate-400">({typeBuildings.length})</span>
-                          </span>
-                        ),
-                        children: (
-                          <div className="space-y-1 pl-2">
-                            {typeBuildings.map((b) => {
-                              const active = selectedBuilding?.id === b.id
-                              return (
-                                <button
-                                  key={b.id}
-                                  type="button"
-                                  onClick={() => setSelectedBuilding(b)}
-                                  className={`w-full text-left px-3 py-1.5 rounded-lg text-xs transition-colors truncate ${
-                                    active
-                                      ? 'bg-sky-200/20 text-sky-100 font-medium'
-                                      : 'text-slate-300/80 hover:bg-white/10 hover:text-white'
-                                  }`}
-                                >
-                                  {b.name}
-                                </button>
-                              )
-                            })}
-                          </div>
-                        ),
-                      }
-                    })
-                    .filter((item): item is NonNullable<typeof item> => item !== null)}
-                />
+                <LayoutGroup id="monitoring-building-sider">
+                  <Collapse
+                    ghost
+                    size="small"
+                    defaultActiveKey={['education', 'experiment', 'dormitory']}
+                    items={(['education', 'experiment', 'dormitory'] as BuildingType[])
+                      .map((type) => {
+                        const typeBuildings = buildings.filter((b) => b.type === type)
+                        if (typeBuildings.length === 0) return null
+                        const config = BUILDING_TYPE_CONFIG[type]
+                        return {
+                          key: type,
+                          label: (
+                            <span className="text-xs font-semibold text-[#111827] flex items-center gap-2">
+                              <span className="text-[#64748B]">{config.icon}</span>
+                              <span>{config.name}</span>
+                              <span className="font-num text-[#94A3B8] font-normal">
+                                ({typeBuildings.length})
+                              </span>
+                            </span>
+                          ),
+                          children: (
+                            <div className="space-y-1 pl-2 relative">
+                              {typeBuildings.map((b) => {
+                                const active = selectedBuilding?.id === b.id
+                                return (
+                                  <motion.button
+                                    key={b.id}
+                                    type="button"
+                                    whileTap={{ scale: 0.97 }}
+                                    onClick={() => setSelectedBuilding(b)}
+                                    className={`relative w-full text-left px-3 py-1.5 rounded-full text-xs transition-colors truncate select-none ${
+                                      active
+                                        ? 'text-[#2568D4] font-semibold'
+                                        : 'text-[#475569] hover:bg-[#F1F5F9]/80 hover:text-[#111827]'
+                                    }`}
+                                  >
+                                    {active && (
+                                      <motion.span
+                                        layoutId="monitoring-building-sider-pill"
+                                        transition={{
+                                          type: 'spring',
+                                          stiffness: 480,
+                                          damping: 30,
+                                          mass: 0.85,
+                                        }}
+                                        className="absolute inset-0 rounded-full bg-[#EEF4FD] border border-[#D4E4FA]"
+                                        aria-hidden="true"
+                                      />
+                                    )}
+                                    <span className="relative z-10">{b.name}</span>
+                                  </motion.button>
+                                )
+                              })}
+                            </div>
+                          ),
+                        }
+                      })
+                      .filter((item): item is NonNullable<typeof item> => item !== null)}
+                  />
+                </LayoutGroup>
               )}
             </>
           )}
@@ -373,22 +418,24 @@ export default function Monitoring() {
       headerExtra={
         <Space size="small" wrap>
           {selectedBuilding && (
-            <Tag color="cyan" className="m-0 px-3 py-1">
+            <span className="h-10 px-3.5 rounded-full bg-[#EEF4FD] border border-[#D4E4FA] text-[#2568D4] text-xs font-semibold inline-flex items-center">
               {selectedBuilding.name}
-            </Tag>
+            </span>
           )}
           {waterQualitySuggestion && (
-            <Tag icon={<Waves className="w-3.5 h-3.5 inline mr-1" />} color="blue" className="m-0">
+            <span className="h-10 px-3.5 rounded-full bg-[#F8FAFC] border border-[#E5E9F0] text-[#475569] text-xs inline-flex items-center gap-1.5">
+              <Waves className="w-3.5 h-3.5 text-[#2568D4]" />
               {waterQualitySuggestion}
-            </Tag>
+            </span>
           )}
-          <span className="text-xs text-slate-400 hidden sm:inline">
+          <span className="font-num text-xs text-[#94A3B8] hidden sm:inline">
             更新于 {lastUpdate.toLocaleTimeString()}
           </span>
           <Button
             icon={<ReloadOutlined spin={loadingFlow} />}
             onClick={fetchBuildingData}
             disabled={loadingFlow || !selectedBuilding}
+            className="h-10 px-4 rounded-full"
           >
             刷新
           </Button>
@@ -399,22 +446,31 @@ export default function Monitoring() {
         <div className="h-full min-h-[420px] flex items-center justify-center">
           <Empty
             image={<BankOutlined style={{ fontSize: 48, color: PALETTE.textLight }} />}
+            styles={{
+              image: {
+                height: 56,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginBottom: 12,
+              },
+            }}
             description="请从左侧边栏选择一栋楼宇开始实时监测"
           />
         </div>
       ) : (
         <div className="space-y-5">
-          {/* 顶部实时概览卡片 */}
+          {/* 顶部实时概览卡片：统一主题蓝 + 灰阶，避免多色干扰读数 */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
             <Card variant="outlined" className="soft-card rounded-2xl" styles={{ body: { padding: 16 } }}>
               <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-xs text-slate-500 flex items-center gap-1.5 mb-1">
-                    <Droplets className="w-3.5 h-3.5 text-primary-500" />
+                  <div className="text-xs text-[#64748B] flex items-center gap-1.5 mb-1">
+                    <Droplets className="w-3.5 h-3.5 text-[#2568D4]" />
                     总流量
                   </div>
-                  <div className="text-xl font-semibold text-slate-800">
-                    {totalFlow.toFixed(2)} <span className="text-xs font-normal text-slate-400">L/s</span>
+                  <div className="font-num text-xl font-semibold text-[#111827]">
+                    {totalFlow.toFixed(2)} <span className="text-xs font-normal text-[#94A3B8]">L/s</span>
                   </div>
                 </div>
                 <WaterGauge value={totalFlow} max={maxFlowRange} size={56} dynamicThreshold />
@@ -424,34 +480,34 @@ export default function Monitoring() {
             <Card variant="outlined" className="soft-card rounded-2xl" styles={{ body: { padding: 16 } }}>
               <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-xs text-slate-500 flex items-center gap-1.5 mb-1">
-                    <Activity className="w-3.5 h-3.5 text-indigo-600" />
+                  <div className="text-xs text-[#64748B] flex items-center gap-1.5 mb-1">
+                    <Activity className="w-3.5 h-3.5 text-[#2568D4]" />
                     平均流量
                   </div>
-                  <div className="text-xl font-semibold text-slate-800">
-                    {avgFlow.toFixed(2)} <span className="text-xs font-normal text-slate-400">L/s</span>
+                  <div className="font-num text-xl font-semibold text-[#111827]">
+                    {avgFlow.toFixed(2)} <span className="text-xs font-normal text-[#94A3B8]">L/s</span>
                   </div>
                 </div>
-                <WaterGauge value={avgFlow} max={0.5} size={56} color={PALETTE.indigo} />
+                <WaterGauge value={avgFlow} max={0.5} size={56} color={PALETTE.brand} />
               </div>
             </Card>
 
             <Card variant="outlined" className="soft-card rounded-2xl" styles={{ body: { padding: 16 } }}>
               <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-xs text-slate-500 flex items-center gap-1.5 mb-1">
-                    <Gauge className="w-3.5 h-3.5 text-teal-600" />
+                  <div className="text-xs text-[#64748B] flex items-center gap-1.5 mb-1">
+                    <Gauge className="w-3.5 h-3.5 text-[#64748B]" />
                     平均水压
                   </div>
-                  <div className="text-xl font-semibold text-slate-800">
-                    {avgPressure.toFixed(2)} <span className="text-xs font-normal text-slate-400">MPa</span>
+                  <div className="font-num text-xl font-semibold text-[#111827]">
+                    {avgPressure.toFixed(2)} <span className="text-xs font-normal text-[#94A3B8]">MPa</span>
                   </div>
                 </div>
                 <WaterGauge
                   value={avgPressure}
                   max={Math.max(avgPressure * 1.5, 1)}
                   size={56}
-                  color={PALETTE.teal}
+                  color={PALETTE.brandLight}
                 />
               </div>
             </Card>
@@ -459,37 +515,41 @@ export default function Monitoring() {
             <Card variant="outlined" className="soft-card rounded-2xl" styles={{ body: { padding: 16 } }}>
               <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-xs text-slate-500 flex items-center gap-1.5 mb-1">
-                    <DashboardOutlined className="text-amber-600" />
+                  <div className="text-xs text-[#64748B] flex items-center gap-1.5 mb-1">
+                    <DashboardOutlined className="text-[#64748B]" />
                     平均水温
                   </div>
-                  <div className="text-xl font-semibold text-slate-800">
-                    {avgTemperature.toFixed(2)} <span className="text-xs font-normal text-slate-400">°C</span>
+                  <div className="font-num text-xl font-semibold text-[#111827]">
+                    {avgTemperature.toFixed(2)} <span className="text-xs font-normal text-[#94A3B8]">°C</span>
                   </div>
                 </div>
                 <WaterGauge
                   value={avgTemperature}
                   max={Math.max(avgTemperature * 1.5, 30)}
                   size={56}
-                  color={PALETTE.warning}
+                  color="#64748B"
                 />
               </div>
             </Card>
 
             <Card variant="outlined" className="soft-card rounded-2xl" styles={{ body: { padding: 16 } }}>
-              <div className="text-xs text-slate-500 flex items-center justify-between mb-1.5">
+              <div className="text-xs text-[#64748B] flex items-center justify-between mb-1.5">
                 <span className="flex items-center gap-1.5">
-                  <ExperimentTwoTone twoToneColor={PALETTE.teal} />
+                  <ExperimentTwoTone twoToneColor={PALETTE.brand} />
                   水质状况
                 </span>
-                {!loadingWaterQuality && <Tag color={qualityScoreTag} className="m-0">{waterQualityScore.toFixed(0)} 分</Tag>}
+                {!loadingWaterQuality && (
+                  <Tag color={qualityScoreTag} className="m-0 font-num">
+                    {waterQualityScore.toFixed(0)} 分
+                  </Tag>
+                )}
               </div>
               {loadingWaterQuality ? (
                 <Spin size="small" />
               ) : (
                 <div className="flex items-baseline justify-between mt-2">
-                  <span className="text-xs text-slate-400">合格率</span>
-                  <span className="text-lg font-semibold text-slate-800">
+                  <span className="text-xs text-[#94A3B8]">合格率</span>
+                  <span className="font-num text-lg font-semibold text-[#111827]">
                     {(waterQualityRate * 100).toFixed(1)}%
                   </span>
                 </div>
@@ -497,23 +557,23 @@ export default function Monitoring() {
             </Card>
 
             <Card variant="outlined" className="soft-card rounded-2xl" styles={{ body: { padding: 16 } }}>
-              <div className="text-xs text-slate-500 flex items-center justify-between mb-1">
+              <div className="text-xs text-[#64748B] flex items-center justify-between mb-1">
                 <span className="flex items-center gap-1.5">
                   {onlineCount > 0 ? (
-                    <WifiOutlined className="text-emerald-600" />
+                    <WifiOutlined className="text-[#2568D4]" />
                   ) : (
-                    <DisconnectOutlined className="text-slate-400" />
+                    <DisconnectOutlined className="text-[#94A3B8]" />
                   )}
                   设备在线
                 </span>
-                <span className="text-xs text-slate-600 font-medium">
+                <span className="font-num text-xs text-[#334155] font-medium">
                   {onlineCount}/{deviceData.length} 台
                 </span>
               </div>
               <Progress
                 percent={deviceData.length > 0 ? Math.round((onlineCount / deviceData.length) * 100) : 0}
-                strokeColor={PALETTE.success}
-                railColor="#E8EEF3"
+                strokeColor={PALETTE.brand}
+                railColor="#EDF1F7"
                 size="small"
                 className="mt-2"
               />
@@ -524,12 +584,12 @@ export default function Monitoring() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <Card
               variant="outlined"
-              title={<span className="text-base font-semibold text-slate-800">各楼层流量对比</span>}
+              title={<span className="text-base font-semibold text-[#111827]">各楼层流量对比</span>}
               className="soft-card rounded-2xl"
             >
               <ResponsiveContainer width="100%" height={200}>
                 <BarChart data={floors.map((f) => ({ name: `${f.floor}F`, flow: f.totalFlow }))}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E8EEF3" vertical={false} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E5E9F0" vertical={false} />
                   <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#64748B' }} axisLine={false} tickLine={false} />
                   <YAxis tick={{ fontSize: 11, fill: '#64748B' }} axisLine={false} tickLine={false} unit=" L/s" />
                   <RechartsTooltip
@@ -545,7 +605,7 @@ export default function Monitoring() {
 
             <Card
               variant="outlined"
-              title={<span className="text-base font-semibold text-slate-800">各楼层水质分数</span>}
+              title={<span className="text-base font-semibold text-[#111827]">各楼层水质分数</span>}
               className="soft-card rounded-2xl"
             >
               <ResponsiveContainer width="100%" height={200}>
@@ -555,7 +615,7 @@ export default function Monitoring() {
                     score: f.waterQuality?.score || 0,
                   }))}
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E8EEF3" vertical={false} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E5E9F0" vertical={false} />
                   <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#64748B' }} axisLine={false} tickLine={false} />
                   <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: '#64748B' }} axisLine={false} tickLine={false} />
                   <RechartsTooltip
@@ -564,7 +624,7 @@ export default function Monitoring() {
                     }
                     contentStyle={chartTooltipStyle}
                   />
-                  <Bar dataKey="score" fill={PALETTE.teal} radius={[6, 6, 0, 0]} barSize={28} />
+                  <Bar dataKey="score" fill={PALETTE.brandLight} radius={[6, 6, 0, 0]} barSize={28} />
                 </BarChart>
               </ResponsiveContainer>
             </Card>
@@ -602,44 +662,44 @@ export default function Monitoring() {
                 {floors.map((floor) => (
                   <div key={floor.floor} className="border border-slate-200 rounded-2xl overflow-hidden">
                     {/* 楼层汇总头 */}
-                    <div className="bg-slate-50/90 px-4 py-3 flex items-center justify-between flex-wrap gap-3 border-b border-slate-200/70">
+                    <div className="bg-[#F8FAFC] px-4 py-3 flex items-center justify-between flex-wrap gap-3 border-b border-[#E5E9F0]">
                       <Space>
-                        <Tag color="blue" className="m-0 font-semibold px-2.5 py-0.5">
+                        <span className="font-num px-2.5 py-0.5 rounded-full bg-[#EEF4FD] text-[#2568D4] text-xs font-semibold">
                           {floor.floor}F
-                        </Tag>
-                        <span className="text-xs text-slate-500">
+                        </span>
+                        <span className="font-num text-xs text-[#64748B]">
                           {floor.online}/{floor.devices.length} 在线
                         </span>
                       </Space>
 
-                      <div className="flex items-center gap-4 text-xs flex-wrap text-slate-600">
+                      <div className="flex items-center gap-4 text-xs flex-wrap text-[#64748B]">
                         <span>
-                          流量 <strong className="text-primary-600">{floor.avgFlow.toFixed(2)}</strong> L/s
+                          流量 <strong className="font-num text-[#2568D4]">{floor.avgFlow.toFixed(2)}</strong> L/s
                         </span>
                         <span>
-                          水压 <strong className="text-teal-700">{floor.avgPressure.toFixed(2)}</strong> MPa
+                          水压 <strong className="font-num text-[#111827]">{floor.avgPressure.toFixed(2)}</strong> MPa
                         </span>
                         <span>
-                          水温 <strong className="text-amber-700">{floor.avgTemp.toFixed(2)}</strong> °C
+                          水温 <strong className="font-num text-[#111827]">{floor.avgTemp.toFixed(2)}</strong> °C
                         </span>
                         {floor.waterQuality && floor.waterQuality.status === 'online' && (
                           <>
                             <span>
                               浊度{' '}
-                              <strong className="text-emerald-700">
+                              <strong className="font-num text-[#111827]">
                                 {(floor.waterQuality.turbidity ?? 0).toFixed(2)}
                               </strong>{' '}
                               NTU
                             </span>
                             <span>
                               pH{' '}
-                              <strong className="text-indigo-700">
+                              <strong className="font-num text-[#111827]">
                                 {(floor.waterQuality.ph ?? 0).toFixed(2)}
                               </strong>
                             </span>
                             <span>
                               含氯{' '}
-                              <strong className="text-teal-700">
+                              <strong className="font-num text-[#111827]">
                                 {(floor.waterQuality.chlorine ?? 0).toFixed(2)}
                               </strong>{' '}
                               mg/L
@@ -690,7 +750,7 @@ export default function Monitoring() {
                       <div className="border-t border-slate-200/70 px-4 py-3 bg-slate-50/60">
                         <div className="flex items-center justify-between mb-2">
                           <Space size="small">
-                            <Waves className="w-4 h-4 text-teal-600" />
+                            <Waves className="w-4 h-4 text-[#2568D4]" />
                             <span className="text-xs font-medium text-slate-700">水质传感器</span>
                             <Tag color={floor.waterQuality.status === 'online' ? 'success' : 'error'} className="m-0">
                               {floor.waterQuality.status === 'online' ? '在线' : '离线'}

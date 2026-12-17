@@ -1,11 +1,9 @@
 import type { ThemeConfig } from 'antd'
 
 /**
- * 灰阶层次 + 单一强调色（Hydro-Slate）设计令牌
- * 规则一：4px 倍数统一间距刻度（4, 8, 12, 16, 20, 24）
- * 规则二：正文无衬线，数字等宽 + tabular-nums
- * 规则三：灰阶区分层级，仅用一个主强调色突出重点，绿色仅用于正增长指标
- * 规则四：共用对齐边 & 同心圆角（外圆角 20px = 内圆角 12px + 底托内边距 8px）
+ * 冷静水务蓝 + 灰阶（Pure Blue + Slate Bento）设计令牌
+ * 仅保留单一主题蓝色（#2568D4）突出关键指标与焦点，其余界面收敛为清晰灰阶，
+ * 语义色仅用于真实在线/离线/告警状态，避免装饰色干扰可视化读数。
  */
 export const SPACING = {
   xs: 4,
@@ -17,38 +15,43 @@ export const SPACING = {
 } as const
 
 export const RADIUS = {
-  inner: 12,
+  inner: 14,
   trayPadding: 8,
-  outer: 20, // 12 + 8 = 20px 同心圆角
-  control: 10,
+  outer: 22,
+  control: 12,
   pill: 999,
 } as const
 
 export const PALETTE = {
-  // 单一主强调色
-  brand: '#2A6F8E',
-  brandHover: '#235E79',
-  brandActive: '#1B4A60',
-  brandSoft: '#EEF5F9',
-  brandBorder: '#C9DFEC',
+  // 单一主题蓝（Water Blue）
+  brand: '#2568D4',
+  brandHover: '#1D56B8',
+  brandActive: '#174699',
+  brandSoft: '#EEF4FD',
+  brandBorder: '#D4E4FA',
+  brandLight: '#6096E6',
+  brandPale: '#93B8F2',
 
-  // 图表黑线（基准/对照）与灰度阶梯
+  // 深蓝对比主卡（保留 Bento 视觉锚点，同属蓝色系）
+  navySurface: '#0F1E33',
+  navyBorder: '#1E3250',
+
+  // 灰度阶梯
   inkLine: '#111827',
-  gray700: '#374151',
-  gray500: '#6B7280',
-  gray400: '#9CA3AF',
-  gray300: '#D1D5DB',
-  gray200: '#E5E7EB',
-  gray100: '#F3F4F6',
+  gray700: '#334155',
+  gray500: '#64748B',
+  gray400: '#94A3B8',
+  gray300: '#CBD5E1',
+  gray200: '#E2E8F0',
+  gray100: '#F1F5F9',
 
-  // 语义绿色（用于正涨幅与健康在线状态）
+  // 语义状态色（严格克制，仅用于真实状态）
   success: '#16A34A',
   successText: '#15803D',
   successSoft: '#ECFDF5',
   successBorder: '#BBF7D0',
 
-  // 语义告警色（仅异常状态使用，保持低饱和度）
-  warning: '#B45309',
+  warning: '#D97706',
   warningSoft: '#FFFBEB',
   warningBorder: '#FDE68A',
 
@@ -56,31 +59,31 @@ export const PALETTE = {
   dangerSoft: '#FEF2F2',
   dangerBorder: '#FECACA',
 
-  // 灰阶表面层次：画布 -> 底托 -> 白卡
-  canvas: '#F5F6F8',
-  tray: '#ECEEF2',
-  trayBorder: '#E2E5EC',
+  // 表面层次
+  canvas: '#F5F7FA',
+  tray: '#ECEFF4',
+  trayBorder: '#E2E8F0',
   surface: '#FFFFFF',
-  surfaceSubtle: '#F9FAFB',
-  border: '#E5E7EB',
-  borderSoft: '#F1F3F5',
+  surfaceSubtle: '#F8FAFC',
+  border: '#E5E9F0',
+  borderSoft: '#F1F5F9',
 
   // 文本灰阶
   textPrimary: '#111827',
-  textSecondary: '#4B5563',
-  textMuted: '#6B7280',
-  textLight: '#9CA3AF',
+  textSecondary: '#475569',
+  textMuted: '#64748B',
+  textLight: '#94A3B8',
 
-  // 侧边栏灰阶表面
-  sidebarBg: '#F8F9FB',
-  sidebarActiveBg: '#FFFFFF',
-  sidebarBorder: '#E5E7EB',
+  // 侧边栏
+  sidebarBg: '#F8FAFC',
+  sidebarActiveBg: '#EEF4FD',
+  sidebarBorder: '#E5E9F0',
 
-  // 兼容旧页面引用的中性映射
-  teal: '#2A6F8E',
-  tealSoft: '#EEF5F9',
-  indigo: '#374151',
-  indigoSoft: '#F3F4F6',
+  // 兼容旧页面引用的中性/蓝色映射
+  teal: '#3B7DDD',
+  tealSoft: '#EEF4FD',
+  indigo: '#475569',
+  indigoSoft: '#F1F5F9',
 } as const
 
 export const antdTheme: ThemeConfig = {
@@ -97,14 +100,14 @@ export const antdTheme: ThemeConfig = {
     colorText: PALETTE.textPrimary,
     colorTextSecondary: PALETTE.textSecondary,
     colorTextTertiary: PALETTE.textMuted,
-    borderRadius: RADIUS.control,
-    borderRadiusLG: RADIUS.inner,
+    borderRadius: 12,
+    borderRadiusLG: 20,
     borderRadiusSM: 8,
     fontFamily:
       "'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif",
     fontFamilyCode:
       "'JetBrains Mono', 'SFMono-Regular', 'Cascadia Mono', ui-monospace, Menlo, Monaco, Consolas, monospace",
-    boxShadowSecondary: '0 4px 16px rgba(17, 24, 39, 0.06)',
+    boxShadowSecondary: '0 6px 24px rgba(15, 23, 42, 0.06)',
   },
   components: {
     Layout: {
@@ -115,25 +118,25 @@ export const antdTheme: ThemeConfig = {
       headerHeight: 72,
     },
     Card: {
-      borderRadiusLG: RADIUS.inner,
-      paddingLG: SPACING.xl,
+      borderRadiusLG: 20,
+      paddingLG: 20,
     },
     Button: {
       controlHeight: 40,
       controlHeightLG: 44,
       controlHeightSM: 32,
-      borderRadius: RADIUS.control,
-      primaryShadow: '0 1px 2px rgba(42, 111, 142, 0.2)',
+      borderRadius: 999,
+      primaryShadow: '0 2px 6px rgba(37, 104, 212, 0.18)',
     },
     Input: {
       controlHeight: 40,
       controlHeightLG: 44,
-      borderRadius: RADIUS.control,
-      activeShadow: '0 0 0 3px rgba(42, 111, 142, 0.12)',
+      borderRadius: 12,
+      activeShadow: '0 0 0 3px rgba(37, 104, 212, 0.12)',
     },
     Select: {
       controlHeight: 40,
-      borderRadius: RADIUS.control,
+      borderRadius: 999,
     },
     Table: {
       headerBg: PALETTE.surfaceSubtle,
@@ -142,11 +145,11 @@ export const antdTheme: ThemeConfig = {
       borderColor: PALETTE.borderSoft,
     },
     Segmented: {
-      trackBg: PALETTE.tray,
-      itemSelectedBg: PALETTE.surface,
-      itemSelectedColor: PALETTE.textPrimary,
-      borderRadius: RADIUS.control,
-      controlHeight: 40,
+      trackBg: '#EDF1F7',
+      itemSelectedBg: PALETTE.brand,
+      itemSelectedColor: '#FFFFFF',
+      borderRadius: 999,
+      controlHeight: 36,
     },
     Tag: {
       borderRadiusSM: 999,
@@ -155,10 +158,10 @@ export const antdTheme: ThemeConfig = {
 }
 
 export const chartTooltipStyle: React.CSSProperties = {
-  borderRadius: '12px',
-  border: '1px solid #E5E7EB',
+  borderRadius: '14px',
+  border: '1px solid #E5E9F0',
   backgroundColor: 'rgba(255, 255, 255, 0.98)',
-  boxShadow: '0 8px 24px rgba(17, 24, 39, 0.08)',
+  boxShadow: '0 10px 28px rgba(15, 23, 42, 0.08)',
   color: '#111827',
   fontSize: '12px',
 }

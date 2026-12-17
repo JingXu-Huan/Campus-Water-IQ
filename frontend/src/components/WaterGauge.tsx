@@ -28,7 +28,7 @@ export default function WaterGauge({
   if (dynamicThreshold) {
     if (ratio > 0.8) strokeColor = PALETTE.danger
     else if (ratio > 0.5) strokeColor = PALETTE.warning
-    else strokeColor = PALETTE.success
+    else strokeColor = PALETTE.brand
   }
 
   return (
@@ -38,7 +38,7 @@ export default function WaterGauge({
       size={size}
       strokeWidth={9}
       strokeColor={strokeColor}
-      railColor="#E8EEF3"
+      railColor="#EDF1F7"
       format={showLabel ? () => `${percent}%` : () => ''}
     />
   )

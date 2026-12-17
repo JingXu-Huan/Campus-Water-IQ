@@ -9,7 +9,7 @@ import {
   GithubOutlined,
   WechatOutlined,
 } from '@ant-design/icons'
-import { Droplets } from 'lucide-react'
+import { BrandLogo } from '@/components/BrandLogo'
 import { motion } from 'framer-motion'
 import { useAuthStore } from '@/store/authStore'
 import { authApi, SignInRequest, AuthResult } from '@/api/auth'
@@ -190,7 +190,7 @@ export default function Login() {
             transition={{ duration: 0.5 }}
             className="w-24 h-24 rounded-3xl bg-white/10 border border-white/15 backdrop-blur-md flex items-center justify-center mb-8"
           >
-            <Droplets className="w-12 h-12 text-sky-200" />
+            <BrandLogo size={64} />
           </motion.div>
           <h1 className="text-3xl font-semibold tracking-wide text-center mb-3">
             校园水务数字孪生平台
@@ -231,8 +231,8 @@ export default function Login() {
             styles={{ body: { padding: '32px 28px' } }}
           >
             <div className="lg:hidden text-center mb-6">
-              <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-primary-50 border border-primary-100 mb-3">
-                <Droplets className="w-7 h-7 text-primary-500" />
+              <div className="inline-flex items-center justify-center mb-3">
+                <BrandLogo size={52} />
               </div>
               <h1 className="text-xl font-semibold text-slate-800">校园水务数字孪生平台</h1>
             </div>

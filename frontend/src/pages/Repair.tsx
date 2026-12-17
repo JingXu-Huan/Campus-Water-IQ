@@ -327,6 +327,15 @@ export default function Repair() {
               emptyText: (
                 <Empty
                   image={<CheckCircleOutlined style={{ fontSize: 42, color: PALETTE.success }} />}
+                  styles={{
+                    image: {
+                      height: 52,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      marginBottom: 12,
+                    },
+                  }}
                   description="暂无匹配的报修单，设备运行平稳"
                 />
               ),

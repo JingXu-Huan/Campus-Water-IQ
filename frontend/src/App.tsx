@@ -3,6 +3,7 @@ import { ConfigProvider, App as AntApp } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import { antdTheme } from './theme/themeConfig'
 import { useAuthStore } from './store/authStore'
+import { AppShell } from './components/AppLayout'
 import Login from './pages/Login'
 import Register from './pages/Register'
 import Dashboard from './pages/Dashboard'
@@ -12,12 +13,12 @@ import Repair from './pages/Repair'
 import Help from './pages/Help'
 import Reports from './pages/Reports'
 
-function ProtectedRoute({ children }: { children: React.ReactNode }) {
+function ProtectedShell() {
   const { token } = useAuthStore()
   if (!token) {
     return <Navigate to="/login" replace />
   }
-  return <>{children}</>
+  return <AppShell />
 }
 
 function App() {
@@ -28,54 +29,14 @@ function App() {
           <Routes>
             <Route path="/login" element={<Login />} />
             <Route path="/register" element={<Register />} />
-            <Route
-              path="/dashboard"
-              element={
-                <ProtectedRoute>
-                  <Dashboard />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/monitoring"
-              element={
-                <ProtectedRoute>
-                  <Monitoring />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/digital-twin"
-              element={
-                <ProtectedRoute>
-                  <DigitalTwin />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/repair"
-              element={
-                <ProtectedRoute>
-                  <Repair />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/help"
-              element={
-                <ProtectedRoute>
-                  <Help />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/reports"
-              element={
-                <ProtectedRoute>
-                  <Reports />
-                </ProtectedRoute>
-              }
-            />
+            <Route element={<ProtectedShell />}>
+              <Route path="/dashboard" element={<Dashboard />} />
+              <Route path="/monitoring" element={<Monitoring />} />
+              <Route path="/digital-twin" element={<DigitalTwin />} />
+              <Route path="/repair" element={<Repair />} />
+              <Route path="/help" element={<Help />} />
+              <Route path="/reports" element={<Reports />} />
+            </Route>
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
           </Routes>
         </BrowserRouter>

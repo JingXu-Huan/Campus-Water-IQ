@@ -13,7 +13,7 @@ import {
   ArrowRightOutlined,
   CheckCircleOutlined,
 } from '@ant-design/icons'
-import { Droplets } from 'lucide-react'
+import { BrandLogo } from '@/components/BrandLogo'
 import { motion } from 'framer-motion'
 import { authApi, SignUpResult } from '@/api/auth'
 import { PALETTE } from '@/theme/themeConfig'
@@ -181,7 +181,7 @@ export default function Register() {
             transition={{ duration: 0.5 }}
             className="w-24 h-24 rounded-3xl bg-white/10 border border-white/15 backdrop-blur-md flex items-center justify-center mb-8"
           >
-            <Droplets className="w-12 h-12 text-sky-200" />
+            <BrandLogo size={64} />
           </motion.div>
           <h1 className="text-3xl font-semibold tracking-wide text-center mb-3">加入智慧水务</h1>
           <p className="text-base text-slate-300 text-center max-w-md mb-10">
